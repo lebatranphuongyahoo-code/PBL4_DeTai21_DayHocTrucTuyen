@@ -255,4 +255,46 @@ class MediaRelayTest {
             } finally {tw.abort();sw.abort();ow.abort();}
         }
     }
+
+    @Test void concurrentMultiRoomMediaRelayMaintainsIsolationUnderParallelTraffic() throws Exception {
+        for(String name:List.of("room1owner","room1student","room2owner","room2student"))
+            auth.register(new AuthService.Registration(name,name,"Strong!23",null));
+        var t1=TestAccounts.asTeacher(db,"room1owner");
+        var t2=TestAccounts.asTeacher(db,"room2owner");
+        long r1=rooms.create(t1,"Parallel Room 1").id();
+        long r2=rooms.create(t2,"Parallel Room 2").id();
+        rooms.add(t1,r1,"room1student");rooms.add(t2,r2,"room2student");
+        rooms.setMeeting(t1,r1,true);rooms.setMeeting(t2,r2,true);
+        var tokT1=auth.login(new AuthService.Login("room1owner","Strong!23")).token();
+        var tokS1=auth.login(new AuthService.Login("room1student","Strong!23")).token();
+        var tokT2=auth.login(new AuthService.Login("room2owner","Strong!23")).token();
+        var tokS2=auth.login(new AuthService.Login("room2student","Strong!23")).token();
+        try(var client=HttpClient.newHttpClient()) {
+            Listener lt1=new Listener(), ls1=new Listener(), lt2=new Listener(), ls2=new Listener();
+            var wt1=connect(client,tokT1,lt1); var ws1=connect(client,tokS1,ls1);
+            var wt2=connect(client,tokT2,lt2); var ws2=connect(client,tokS2,ls2);
+            try {
+                wt1.sendText("{\"type\":\"join\",\"roomId\":"+r1+"}",true).join();lt1.joined();
+                ws1.sendText("{\"type\":\"join\",\"roomId\":"+r1+"}",true).join();ls1.joined();
+                wt2.sendText("{\"type\":\"join\",\"roomId\":"+r2+"}",true).join();lt2.joined();
+                ws2.sendText("{\"type\":\"join\",\"roomId\":"+r2+"}",true).join();ls2.joined();
+                try(var pool=Executors.newFixedThreadPool(2)) {
+                    var f1=pool.submit(()->{for(int i=0;i<15;i++){byte[] a=new byte[645];ByteBuffer.wrap(a).put((byte)2).putInt(1000+i);wt1.sendBinary(ByteBuffer.wrap(a),true).join();}});
+                    var f2=pool.submit(()->{for(int i=0;i<15;i++){byte[] a=new byte[645];ByteBuffer.wrap(a).put((byte)2).putInt(2000+i);wt2.sendBinary(ByteBuffer.wrap(a),true).join();}});
+                    f1.get(5,TimeUnit.SECONDS);f2.get(5,TimeUnit.SECONDS);
+                }
+                for(int i=0;i<15;i++){
+                    byte[] p1=ls1.packets.poll(3,TimeUnit.SECONDS);assertNotNull(p1);
+                    int seq1=ByteBuffer.wrap(p1).getInt(9);assertTrue(seq1>=1000&&seq1<1015,"Room 1 must only receive Room 1 packets");
+                    byte[] p2=ls2.packets.poll(3,TimeUnit.SECONDS);assertNotNull(p2);
+                    int seq2=ByteBuffer.wrap(p2).getInt(9);assertTrue(seq2>=2000&&seq2<2015,"Room 2 must only receive Room 2 packets");
+                }
+                assertNull(ls1.packets.poll(150,TimeUnit.MILLISECONDS));
+                assertNull(ls2.packets.poll(150,TimeUnit.MILLISECONDS));
+            } finally {
+                wt1.abort();ws1.abort();wt2.abort();ws2.abort();
+                synchronized(media){rooms.setMeeting(t1,r1,false);media.endMeeting(r1);rooms.setMeeting(t2,r2,false);media.endMeeting(r2);}
+            }
+        }
+    }
 }

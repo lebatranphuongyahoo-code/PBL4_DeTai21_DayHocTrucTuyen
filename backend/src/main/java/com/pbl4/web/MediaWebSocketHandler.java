@@ -16,6 +16,7 @@ import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorato
 @Component
 public class MediaWebSocketHandler extends BinaryWebSocketHandler {
     private static final int SCREEN=1, AUDIO=2, MAX_SCREEN=256_000, AUDIO_INPUT=645;
+    private static final int PEER_QUEUE_CAPACITY=64, MEDIA_QUEUE_SOFT_LIMIT=48, MAX_QUEUED_BYTES=2*1024*1024, MEDIA_SOFT_BYTES=1024*1024;
     private final ClassroomService rooms;
     private final MediaTicketService tickets;
     private final ObjectMapper json=new ObjectMapper();
@@ -27,16 +28,23 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
     private static final class Peer {
         final ConcurrentWebSocketSessionDecorator socket;
         final String sessionHash;
-        long sourceId, historyId, meetingId; String username; boolean owner;
+        final long sourceId;
+        final String username;
+        long historyId, meetingId;
+        volatile boolean owner;
         final ThreadPoolExecutor sends;
         final java.util.concurrent.atomic.AtomicInteger queuedBytes=new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicLong droppedMedia=new java.util.concurrent.atomic.AtomicLong();
+        final Object rateLock=new Object();
         volatile long room;
         long screenAt, audioAt, chatAt;
         int audioBurst;
-        Peer(WebSocketSession raw, String sessionHash) {
-            this.socket=new ConcurrentWebSocketSessionDecorator(raw,2000,2*1024*1024);
+        Peer(WebSocketSession raw, String sessionHash, long sourceId, String username) {
+            this.socket=new ConcurrentWebSocketSessionDecorator(raw,2000,MAX_QUEUED_BYTES);
             this.sessionHash=sessionHash;
-            this.sends=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(32),
+            this.sourceId=sourceId;
+            this.username=username;
+            this.sends=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(PEER_QUEUE_CAPACITY),
                 Thread.ofVirtual().name("media-send-",0).factory(),new ThreadPoolExecutor.AbortPolicy());
             this.sends.allowCoreThreadTimeOut(true);
         }
@@ -47,7 +55,7 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         var grant=tickets.consumeGrant(queryTicket(raw));
         if(grant==null || connections.size()>=128){close(raw,CloseStatus.POLICY_VIOLATION);return;}
         raw.setBinaryMessageSizeLimit(MAX_SCREEN+1);raw.setTextMessageSizeLimit(4096);
-        var peer=new Peer(raw,grant.sessionHash());peer.sourceId=sourceIds.incrementAndGet();peer.username=grant.user().username();connections.put(raw.getId(),peer);
+        var peer=new Peer(raw,grant.sessionHash(),sourceIds.incrementAndGet(),grant.user().username());connections.put(raw.getId(),peer);
         send(peer,text(Map.of("type","ready")));
     }
     @Override protected synchronized void handleTextMessage(WebSocketSession raw,TextMessage message) {
@@ -94,37 +102,42 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         catch(IOException|IllegalArgumentException malformed){send(peer,text(Map.of("type","error","message","Dữ liệu không hợp lệ.")));}
         catch(java.sql.SQLException unavailable){disconnect(peer);}
     }
-    @Override protected synchronized void handleBinaryMessage(WebSocketSession raw,BinaryMessage message) {
-        Peer sender=connections.get(raw.getId());if(sender==null||sender.room==0)return;
+    /** Per-room lock + in-memory authorization keeps 20ms audio/screen relay off the global lock and SQLite. */
+    @Override protected void handleBinaryMessage(WebSocketSession raw,BinaryMessage message) {
+        Peer sender=connections.get(raw.getId());if(sender==null)return;
+        long room=sender.room;if(room==0)return;
         ByteBuffer input=message.getPayload().asReadOnlyBuffer();if(!input.hasRemaining())return;
         int kind=Byte.toUnsignedInt(input.get());int size=input.remaining();
         if((kind==SCREEN&&(size<1||size>MAX_SCREEN))||(kind==AUDIO&&size!=AUDIO_INPUT-1)||(kind!=SCREEN&&kind!=AUDIO))return;
         try {
-            synchronized(sender) {
-                if(!valid(sender))return;
-                var user=tickets.current(sender.sessionHash);if(user==null){disconnect(sender);return;}
-                long now=System.nanoTime();
+            var state=controls.get(room);if(state==null)return;
+            synchronized(state) {
                 if(kind==SCREEN) {
-                    var state=controls.get(sender.room);
-                    synchronized(state){if(!state.presenter.equals(sender.socket.getId()))return;}
+                    if(!state.presenter.equals(sender.socket.getId()))return;
+                } else {
+                    if(!state.microphoneAllowed(sender.socket.getId(),sender.username,sender.owner))return;
+                }
+            }
+            long now=System.nanoTime();
+            synchronized(sender.rateLock) {
+                if(sender.room!=room)return;
+                if(kind==SCREEN) {
                     if(now-sender.screenAt<90_000_000L)return;
                     sender.screenAt=now;
                 } else {
-                    var state=controls.get(sender.room);
-                    synchronized(state){if(!state.microphoneAllowed(sender.socket.getId(),sender.username,sender.owner))return;}
                     if(now-sender.audioAt>1_000_000_000L){sender.audioAt=now;sender.audioBurst=0;}
                     if(++sender.audioBurst>65)return;
                 }
-                byte[] packet;
-                if(kind==AUDIO) {
-                    packet=new byte[size+9];ByteBuffer out=ByteBuffer.wrap(packet);
-                    out.put((byte)AUDIO).putLong(sender.sourceId).put(input);
-                } else {packet=new byte[size+1];input.rewind();input.get(packet);}
-                long room=sender.room;
-                for(Peer target:connections.values())if(target!=sender&&target.room==room&&valid(target))
-                    send(target,new BinaryMessage(packet));
             }
-        } catch(RuntimeException unavailable){log.warn("Media processing failed source={} room={} cause={}",sender.sourceId,sender.room,unavailable.getClass().getSimpleName());disconnect(sender);}
+            byte[] packet;
+            if(kind==AUDIO) {
+                packet=new byte[size+9];ByteBuffer out=ByteBuffer.wrap(packet);
+                out.put((byte)AUDIO).putLong(sender.sourceId).put(input);
+            } else {packet=new byte[size+1];input.rewind();input.get(packet);}
+            var binary=new BinaryMessage(packet);
+            for(Peer target:connections.values())if(target!=sender&&target.room==room&&target.socket.isOpen())
+                sendMedia(target,binary);
+        } catch(RuntimeException unavailable){log.warn("Media processing failed source={} room={} cause={}",sender.sourceId,room,unavailable.getClass().getSimpleName());disconnect(sender);}
     }
     private boolean valid(Peer peer) {
         if(peer.room==0)return false;
@@ -133,10 +146,21 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         catch(java.sql.SQLException denied){ /* Revoke existing connections as well. */ }
         disconnect(peer);return false;
     }
+    private void sendMedia(Peer peer,BinaryMessage message) {
+        if(!peer.socket.isOpen())return;
+        int bytes=message.getPayloadLength();
+        if(peer.sends.getQueue().size()>=MEDIA_QUEUE_SOFT_LIMIT||peer.queuedBytes.get()+bytes>MEDIA_SOFT_BYTES){peer.droppedMedia.incrementAndGet();return;}
+        if(peer.queuedBytes.addAndGet(bytes)>MEDIA_SOFT_BYTES){peer.queuedBytes.addAndGet(-bytes);peer.droppedMedia.incrementAndGet();return;}
+        try {peer.sends.execute(()->{
+            try {if(peer.socket.isOpen())peer.socket.sendMessage(message);}
+            catch(IOException|RuntimeException failure){log.warn("Media send failed source={} room={} cause={}",peer.sourceId,peer.room,failure.getClass().getSimpleName());disconnect(peer,new CloseStatus(1011,"send-failed"));}
+            finally{peer.queuedBytes.addAndGet(-bytes);}
+        });} catch(RejectedExecutionException congested){peer.queuedBytes.addAndGet(-bytes);peer.droppedMedia.incrementAndGet();}
+    }
     private void send(Peer peer,WebSocketMessage<?> message) {
         if(!peer.socket.isOpen())return;
         int bytes=message.getPayloadLength();
-        if(peer.queuedBytes.addAndGet(bytes)>2*1024*1024){peer.queuedBytes.addAndGet(-bytes);disconnect(peer,new CloseStatus(1013,"slow-recipient"));return;}
+        if(peer.queuedBytes.addAndGet(bytes)>MAX_QUEUED_BYTES){peer.queuedBytes.addAndGet(-bytes);disconnect(peer,new CloseStatus(1013,"slow-recipient"));return;}
         try {peer.sends.execute(()->{
             try {if(peer.socket.isOpen())peer.socket.sendMessage(message);}
             catch(IOException|RuntimeException failure){log.warn("Media send failed source={} room={} cause={}",peer.sourceId,peer.room,failure.getClass().getSimpleName());disconnect(peer,new CloseStatus(1011,"send-failed"));}
@@ -206,7 +230,9 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         leave(peer);peer.sends.shutdownNow();close(peer.socket,status);
     }
     public synchronized void endMeeting(long room){for(Peer peer:connections.values())if(peer.room==room)disconnect(peer,new CloseStatus(4000,"meeting-ended"));controls.remove(room);}
-    public synchronized void disconnectMember(long room,String username){for(Peer peer:connections.values())if(peer.room==room&&peer.username.equals(username))disconnect(peer,new CloseStatus(4000,"membership-changed"));}
+    public synchronized void disconnectMember(long room,String username){if(username==null)return;for(Peer peer:connections.values())if(peer.room==room&&peer.username.equals(username))disconnect(peer,new CloseStatus(1008,"membership-changed"));}
+    public synchronized void disconnectSession(String sessionHash){if(sessionHash==null)return;for(Peer peer:connections.values())if(peer.sessionHash.equals(sessionHash))disconnect(peer,new CloseStatus(1008,"session-revoked"));}
+    public synchronized void disconnectAccount(String username){if(username==null)return;for(Peer peer:connections.values())if(peer.username.equals(username))disconnect(peer,new CloseStatus(1008,"account-session-revoked"));}
     @Scheduled(fixedDelay=1000) public synchronized void sweep() {
         for(Peer peer:connections.values())if(peer.room!=0)valid(peer);
         else if(tickets.current(peer.sessionHash)==null)disconnect(peer);

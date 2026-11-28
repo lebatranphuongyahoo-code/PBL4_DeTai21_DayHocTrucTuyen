@@ -12,8 +12,8 @@ import org.springframework.http.ResponseCookie;
 @RestController
 @RequestMapping("/api")
 public class ApiController {
-    private final AuthService auth; private final Database db; private final MediaTicketService mediaTickets;
-    public ApiController(AuthService auth, Database db, MediaTicketService mediaTickets) { this.auth=auth; this.db=db; this.mediaTickets=mediaTickets; }
+    private final AuthService auth; private final Database db; private final MediaTicketService mediaTickets; private final MediaWebSocketHandler media;
+    public ApiController(AuthService auth, Database db, MediaTicketService mediaTickets, MediaWebSocketHandler media) { this.auth=auth; this.db=db; this.mediaTickets=mediaTickets; this.media=media; }
     @GetMapping("/health") public Map<String,Object> health() { return Map.of("ok",true,"service","classroom-java","phase","foundation"); }
     @PostMapping("/auth/register") public ResponseEntity<?> register(@RequestBody AuthService.Registration input) throws SQLException {
         return ResponseEntity.status(201).body(Map.of("ok",true,"user",auth.register(input)));
@@ -36,10 +36,10 @@ public class ApiController {
         return Map.of("ok",true,"user",AuthService.publicUser((Database.Account)identity.getPrincipal()));
     }
     @PostMapping("/auth/logout") public Map<String,Object> logout(@RequestHeader("Authorization") String authorization,HttpServletRequest request,HttpServletResponse response) throws SQLException {
-        db.deleteSession(AuthService.tokenHash(authorization.substring(7))); restoreCookie(request,response,"",0);return Map.of("ok",true);
+        String hash=AuthService.tokenHash(authorization.substring(7)); db.deleteSession(hash); media.disconnectSession(hash); restoreCookie(request,response,"",0);return Map.of("ok",true);
     }
     public record PasswordChange(String currentPassword,String newPassword) {}
-    @PostMapping("/auth/password") public Map<String,Object> password(Authentication identity,@RequestBody PasswordChange input,HttpServletRequest request,HttpServletResponse response)throws SQLException {auth.changePassword((Database.Account)identity.getPrincipal(),input.currentPassword(),input.newPassword());restoreCookie(request,response,"",0);return Map.of("ok",true);}
+    @PostMapping("/auth/password") public Map<String,Object> password(Authentication identity,@RequestBody PasswordChange input,HttpServletRequest request,HttpServletResponse response)throws SQLException {var account=(Database.Account)identity.getPrincipal();auth.changePassword(account,input.currentPassword(),input.newPassword());media.disconnectAccount(account.username());restoreCookie(request,response,"",0);return Map.of("ok",true);}
     @GetMapping("/rooms") public Map<String,Object> rooms(Authentication identity) throws SQLException {
         return Map.of("ok",true,"rooms",db.listClassrooms(((Database.Account)identity.getPrincipal()).id()));
     }

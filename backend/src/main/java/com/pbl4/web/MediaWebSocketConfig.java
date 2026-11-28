@@ -17,7 +17,7 @@ public class MediaWebSocketConfig implements WebSocketConfigurer {
     @org.springframework.context.annotation.Bean
     public org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean webSocketContainer() {
         var bean=new org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean();
-        bean.setMaxBinaryMessageBufferSize(1_500_001);bean.setMaxTextMessageBufferSize(4096);
+        bean.setMaxBinaryMessageBufferSize(256_001);bean.setMaxTextMessageBufferSize(4096);
         bean.setAsyncSendTimeout(2000L);return bean;
     }
 }

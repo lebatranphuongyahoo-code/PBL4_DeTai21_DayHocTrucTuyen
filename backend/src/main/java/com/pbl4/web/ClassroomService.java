@@ -307,10 +307,12 @@ public class ClassroomService {
         try(var s=c.prepareStatement("INSERT INTO classroom_members VALUES(?,?,?) ON CONFLICT DO NOTHING")){s.setLong(1,room);s.setLong(2,account);s.setLong(3,System.currentTimeMillis());s.executeUpdate();}
         try(var s=c.prepareStatement("UPDATE join_requests SET status='APPROVED',reviewed_at=? WHERE classroom_id=? AND account_id=? AND status='PENDING'")){s.setLong(1,System.currentTimeMillis());s.setLong(2,room);s.setLong(3,account);s.executeUpdate();}
     }
-    public void remove(Database.Account user,long id,long account) throws SQLException {
-        db.transaction(c->{Stored room=room(c,id);owner(user,room);if(account==room.ownerId())throw invalid("Không thể xóa chủ lớp.");
+    public String remove(Database.Account user,long id,long account) throws SQLException {
+        return db.transaction(c->{Stored room=room(c,id);owner(user,room);if(account==room.ownerId())throw invalid("Không thể xóa chủ lớp.");
+            String username=null;
+            try(var s=c.prepareStatement("SELECT username FROM accounts WHERE id=?")){s.setLong(1,account);try(var r=s.executeQuery()){if(r.next())username=r.getString(1);}}
             try(var s=c.prepareStatement("DELETE FROM classroom_members WHERE classroom_id=? AND account_id=?")){s.setLong(1,id);s.setLong(2,account);s.executeUpdate();}
-            return null;
+            return username;
         });
     }
     public void leave(Database.Account user,long id) throws SQLException {
@@ -327,6 +329,7 @@ public class ClassroomService {
     public void archiveAsAdmin(Database.Account user,long id) throws SQLException {
         db.transaction(c->{
             admin(user); Stored room=room(c,id); active(room);
+            setMeeting(c,id,false);
             try(var s=c.prepareStatement("UPDATE classrooms SET status='ARCHIVED' WHERE id=?")){s.setLong(1,id);s.executeUpdate();}
             return null;
         });

@@ -18,6 +18,7 @@ export function ClassroomMedia({ meetingBusy, onMeetingEnded, meetingId, meeting
   const microphone = useRef<MediaStream | null>(null), capture = useRef<AudioContext | null>(null);
   const playback = useRef<Playback | null>(null), sequence = useRef(0), frameUrl = useRef('');
   const micVersion = useRef(0), screenVersion = useRef(0);
+  const reconnectTimer = useRef<number | undefined>(undefined), reconnectTries = useRef(0);
   const screenFps = useRef(8), clearScreenSince = useRef<number | null>(null);
   const [connected, setConnected] = useState(false), [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState('Đang kết nối phòng học…');
@@ -152,7 +153,7 @@ export function ClassroomMedia({ meetingBusy, onMeetingEnded, meetingId, meeting
                 const active = new Set(next.participants.map(p => p.sourceId));
                 playback.current?.times.forEach((_, id) => { if (!active.has(id)) { playback.current?.times.delete(id); playback.current?.sequences.delete(id); } });
               }
-              if (message.type === 'joined') { setConnected(true); setStatus('Đã kết nối lớp học.');setMeetingEnded(false); }
+              if (message.type === 'joined') { reconnectTries.current = 0; setConnected(true); setStatus('Đã kết nối lớp học.');setMeetingEnded(false); }
               if (message.type === 'chat'&&message.meetingId===meetingId) setChat(items => mergeChat(items,[message]));
               // A fresh contiguous page keeps older-message pagination valid after a long disconnect.
               if (message.type === 'chat-history'&&message.meetingId===meetingId) {++chatVersion.current;setChat(message.messages);setChatMore(message.messages.length===50);setChatBusy(false);setChatError('');}
@@ -170,15 +171,28 @@ export function ClassroomMedia({ meetingBusy, onMeetingEnded, meetingId, meeting
         };
         ws.onclose = event => {
           if (generation.current !== current) return;
-          if(event.code===4000){setMeetingEnded(true);onMeetingEnded();onCheckMeeting();}
+          if(event.code===4000){reconnectTries.current=0;setMeetingEnded(true);onMeetingEnded();onCheckMeeting();}
           setConnected(false); setControls(null); permissions.current=null; stopScreen(false); stopMic(); stopListening(); replaceImage('');
-          setStatus(event.code===4000?'Buổi học đã đóng. Chờ chủ lớp mở buổi tiếp theo.':`Media đã ngắt (mã ${event.code}). ${event.code === 1008 ? 'Kiểm tra phiên đăng nhập và quyền thành viên.' : 'Kiểm tra mạng/server rồi kết nối lại.'}`);
+          if (event.code === 4000) {
+            setStatus('Buổi học đã đóng. Chờ chủ lớp mở buổi tiếp theo.');
+          } else if (event.code === 1008) {
+            setStatus('Media đã ngắt (mã 1008). Kiểm tra phiên đăng nhập và quyền thành viên.');
+          } else if (event.code !== 1000 && reconnectTries.current < 5 && typeof window.setTimeout === 'function') {
+            const delayMs = Math.min(8_000, 2_000 * (1 << reconnectTries.current));
+            reconnectTries.current += 1;
+            setStatus(`Media đã ngắt (mã ${event.code}). Tự kết nối lại sau ${Math.round(delayMs / 1000)} giây (lần ${reconnectTries.current}/5)…`);
+            window.clearTimeout(reconnectTimer.current);
+            reconnectTimer.current = window.setTimeout(() => { if (generation.current === current) setAttempt(x => x + 1); }, delayMs);
+          } else {
+            setStatus(`Media đã ngắt (mã ${event.code}). Kiểm tra mạng/server rồi bấm Kết nối lại.`);
+          }
         };
         ws.onerror = () => { if (generation.current === current) setStatus('Không thể kết nối máy chủ media.'); };
       } catch (error) { if (generation.current === current) setStatus(error instanceof Error ? error.message : 'Không kết nối được lớp.'); }
     })();
     return () => {
       window.clearInterval(timer);
+      window.clearTimeout(reconnectTimer.current); reconnectTimer.current = undefined;
       ++generation.current; stopScreen(false); stopMic(); stopListening(); replaceImage('');
       socket.current?.close(); socket.current = null;
     };
@@ -293,7 +307,7 @@ export function ClassroomMedia({ meetingBusy, onMeetingEnded, meetingId, meeting
       <header className="meeting-heading">
         <div className="meeting-status">
           <span role="status">{status}</span>
-          {!connected&&!meetingEnded&&<button className="ghost-button" onClick={()=>setAttempt(x=>x+1)}>Kết nối lại</button>}
+          {!connected&&!meetingEnded&&<button className="ghost-button" onClick={()=>{window.clearTimeout(reconnectTimer.current);reconnectTimer.current=undefined;reconnectTries.current=0;setAttempt(x=>x+1);}}>Kết nối lại</button>}
         </div>
         {owned&&meetingOpen&&<button className="ghost-button danger end-meeting-button" disabled={meetingBusy} onClick={()=>{if(confirm("Kết thúc buổi học sẽ ngắt media của tất cả người tham gia. Lớp và danh sách thành viên vẫn được giữ. Tiếp tục?"))onMeetingChange(false);}}>Kết thúc buổi học</button>}
       </header>

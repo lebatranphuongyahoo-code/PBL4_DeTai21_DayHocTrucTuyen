@@ -16,7 +16,10 @@ export type AdminRoomDetail = Omit<AdminRoom, 'members'> & { meetingOpen: boolea
 export type AdminReply = { ok: boolean; message?: string; errors?: Record<string,string>; rooms?: AdminRoom[]; room?: AdminRoomDetail; users?: AdminUser[]; roomId?: number };
 export async function api<T = Reply>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
   const response = await fetch('/api'+path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer '+token } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  const data: Reply = await response.json();
+  const raw = await response.text();
+  let data: Reply;
+  try { data = raw ? JSON.parse(raw) as Reply : { ok: response.ok }; }
+  catch { throw new Error(`Máy chủ tạm thời không phản hồi đúng định dạng (HTTP ${response.status}). Hãy thử lại sau.`); }
   if(response.status===401&&token)window.dispatchEvent(new Event('pbl4-session-expired'));
   if (!response.ok) throw new Error(Object.values(data.errors ?? {}).join(' ') || data.message || 'Yêu cầu thất bại.');
   return data as T;

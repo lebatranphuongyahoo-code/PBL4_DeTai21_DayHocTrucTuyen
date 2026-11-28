@@ -4,7 +4,10 @@ $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
 try {
     Push-Location web
-    try { npm run build; if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' } }
+    try {
+        npm test; if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed.' }
+        npm run build; if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
+    }
     finally { Pop-Location }
     $arguments = @('-f', 'backend/pom.xml', 'verify')
     if ($MavenRepository) { $arguments += "-Dmaven.repo.local=$MavenRepository" }
