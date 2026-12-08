@@ -11,6 +11,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -110,8 +111,12 @@ class SchemaMigrationTest {
 
         new Database(legacy).close();
 
-        assertEquals(before, schema(legacy), "migrations must not alter an existing v7 schema");
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7"),
+        var after = schema(legacy);
+        before.forEach((name, sql) -> assertEquals(sql, after.get(name), "migration 8 must not alter existing object " + name));
+        assertEquals(Set.of("classrooms_owner", "join_requests_account", "classroom_members_account"),
+            after.keySet().stream().filter(n -> !before.containsKey(n)).collect(java.util.stream.Collectors.toSet()),
+            "migration 8 only adds the three indexes");
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8"),
             column(legacy, "SELECT version FROM schema_versions ORDER BY version"));
         assertEquals(List.of("Học viên"), column(legacy, "SELECT display_name FROM accounts WHERE id=2"));
         assertEquals(List.of("Lớp cũ"), column(legacy, "SELECT name FROM classrooms"));
@@ -131,6 +136,7 @@ class SchemaMigrationTest {
         String fresh = path("fresh.db");
         new Database(fresh).close();
 
+        new Database(legacy).close();
         assertEquals(schema(legacy), schema(fresh));
         assertFalse(column(fresh, "SELECT version FROM schema_versions").isEmpty());
         assertTrue(column(fresh, "SELECT name FROM sqlite_master WHERE name='activity_submissions'").size() == 1);

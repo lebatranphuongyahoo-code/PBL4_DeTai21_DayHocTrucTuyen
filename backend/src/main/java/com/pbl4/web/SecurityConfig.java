@@ -16,11 +16,20 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /** Stateless bearer-token security: public auth/static paths, everything else requires a valid session. */
 @Configuration
 public class SecurityConfig {
+    /**
+     * Same-origin app: scripts only from self; inline styles are allowed because React sets style attributes;
+     * blob:/data: images carry screen frames; ws:/wss: is the classroom socket.
+     */
+    static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        + "img-src 'self' blob: data:; connect-src 'self' ws: wss:; font-src 'self'; media-src 'self' blob:; "
+        + "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
     @Bean
     SecurityFilterChain security(HttpSecurity http, Database db) throws Exception {
         // Only Authorization bearer headers authenticate requests; cookies are never credentials.
@@ -29,6 +38,10 @@ public class SecurityConfig {
             .formLogin(c -> c.disable())
             .httpBasic(c -> c.disable())
             .logout(c -> c.disable())
+            .headers(h -> h
+                .contentSecurityPolicy(csp -> csp.policyDirectives(CSP))
+                .referrerPolicy(r -> r.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN))
+                .permissionsPolicyHeader(p -> p.policy("microphone=(self), display-capture=(self)")))
             .authorizeHttpRequests(a -> a
                 .requestMatchers("/", "/index.html", "/styles.css", "/assets/**", "/audio-capture.js", "/favicon.ico",
                     "/error", "/api/health", "/api/auth/register", "/api/auth/login", "/api/auth/session",
@@ -69,7 +82,10 @@ public class SecurityConfig {
                                 List.of(new SimpleGrantedAuthority(authority))));
                     }
                 } catch (SQLException e) {
-                    throw new ServletException("Session lookup failed", e);
+                    res.setStatus(503);
+                    res.setContentType("application/json;charset=UTF-8");
+                    res.getWriter().write("{\"ok\":false,\"message\":\"Hệ thống đang bận, hãy thử lại.\"}");
+                    return;
                 }
             }
             chain.doFilter(req, res);

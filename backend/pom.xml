@@ -16,6 +16,6 @@
       <resource><directory>src/main/resources</directory></resource>
       <resource><directory>../web/dist</directory><targetPath>static</targetPath></resource>
     </resources>
-    <plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins>
+    <plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId><executions><execution><goals><goal>build-info</goal></goals></execution></executions></plugin></plugins>
   </build>
 </project>

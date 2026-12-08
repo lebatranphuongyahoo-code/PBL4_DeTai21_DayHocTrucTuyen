@@ -27,10 +27,10 @@ public class Database {
 
     public record Classroom(long id, String name, int members, boolean owned) {}
 
-    public record AdminUser(long id, String username, String displayName, String role, long createdAt) {}
+    public record AdminUser(long id, String username, String displayName, String role, String status, long createdAt) {}
 
     public record AdminClassroom(long id, String name, long ownerId, String ownerUsername, String ownerDisplayName,
-                                 int members, String status, long createdAt) {}
+                                 int members, String status, long createdAt, boolean ownerDisabled) {}
 
     @FunctionalInterface
     interface Transaction<T> {
@@ -65,6 +65,9 @@ public class Database {
             try (Statement s = opened.createStatement()) {
                 s.execute("PRAGMA foreign_keys=ON");
                 s.execute("PRAGMA busy_timeout=5000");
+                // WAL lets readers proceed during a write; NORMAL is crash-safe under WAL (may lose only the last commit on power loss).
+                s.execute("PRAGMA journal_mode=WAL");
+                s.execute("PRAGMA synchronous=NORMAL");
                 // Legacy schema must only be imported by an explicit, reviewed migration.
                 String legacy = "SELECT name FROM sqlite_master WHERE type='table' AND lower(name) IN ('users','rooms')";
                 try (ResultSet rs = s.executeQuery(legacy)) {
@@ -200,28 +203,79 @@ public class Database {
 
     public synchronized List<AdminClassroom> listAdminClassrooms() throws SQLException {
         String sql = "SELECT c.id,c.name,c.owner_id,o.username,o.display_name,"
-            + "(SELECT count(*) FROM classroom_members m WHERE m.classroom_id=c.id),c.status,c.created_at "
+            + "(SELECT count(*) FROM classroom_members m WHERE m.classroom_id=c.id),c.status,c.created_at,o.status "
             + "FROM classrooms c JOIN accounts o ON o.id=c.owner_id ORDER BY c.id";
         try (PreparedStatement s = connection.prepareStatement(sql); ResultSet rs = s.executeQuery()) {
             var result = new ArrayList<AdminClassroom>();
             while (rs.next()) {
                 result.add(new AdminClassroom(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getString(4),
-                    rs.getString(5), rs.getInt(6), rs.getString(7), rs.getLong(8)));
+                    rs.getString(5), rs.getInt(6), rs.getString(7), rs.getLong(8), "DISABLED".equals(rs.getString(9))));
             }
             return result;
         }
     }
 
-    public synchronized List<AdminUser> listAdminUsers() throws SQLException {
-        String sql = "SELECT id,username,display_name,role,created_at FROM accounts WHERE status='ACTIVE' "
-            + "ORDER BY username COLLATE NOCASE";
-        try (PreparedStatement s = connection.prepareStatement(sql); ResultSet rs = s.executeQuery()) {
-            var result = new ArrayList<AdminUser>();
-            while (rs.next()) {
-                result.add(new AdminUser(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                    rs.getLong(5)));
+    /** {@code status} is ALL, ACTIVE or DISABLED (already validated by the caller). */
+    public synchronized List<AdminUser> listAdminUsers(String status) throws SQLException {
+        String sql = "SELECT id,username,display_name,role,status,created_at FROM accounts "
+            + ("ALL".equals(status) ? "" : "WHERE status=? ") + "ORDER BY username COLLATE NOCASE";
+        try (PreparedStatement s = connection.prepareStatement(sql)) {
+            if (!"ALL".equals(status)) {
+                s.setString(1, status);
             }
-            return result;
+            try (ResultSet rs = s.executeQuery()) {
+                var result = new ArrayList<AdminUser>();
+                while (rs.next()) {
+                    result.add(new AdminUser(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getLong(6)));
+                }
+                return result;
+            }
+        }
+    }
+
+    /** Returns {@code [role, status, username]} of any account (also disabled ones), or null. */
+    public synchronized String[] accountState(long id) throws SQLException {
+        try (PreparedStatement s = connection.prepareStatement("SELECT role,status,username FROM accounts WHERE id=?")) {
+            s.setLong(1, id);
+            try (ResultSet rs = s.executeQuery()) {
+                return rs.next() ? new String[] {rs.getString(1), rs.getString(2), rs.getString(3)} : null;
+            }
+        }
+    }
+
+    /** Sets ACTIVE/DISABLED and, when disabling, revokes every session in the same transaction. */
+    public void setAccountStatus(long id, boolean active) throws SQLException {
+        transaction(c -> {
+            try (var s = c.prepareStatement("UPDATE accounts SET status=? WHERE id=?")) {
+                s.setString(1, active ? "ACTIVE" : "DISABLED");
+                s.setLong(2, id);
+                s.executeUpdate();
+            }
+            if (!active) {
+                deleteSessions(c, id);
+            }
+            return null;
+        });
+    }
+
+    /** Replaces the password hash and revokes every session of that account. */
+    public void resetPasswordHash(long id, String hash) throws SQLException {
+        transaction(c -> {
+            try (var s = c.prepareStatement("UPDATE accounts SET password_hash=? WHERE id=?")) {
+                s.setString(1, hash);
+                s.setLong(2, id);
+                s.executeUpdate();
+            }
+            deleteSessions(c, id);
+            return null;
+        });
+    }
+
+    private static void deleteSessions(Connection c, long accountId) throws SQLException {
+        try (var s = c.prepareStatement("DELETE FROM sessions WHERE account_id=?")) {
+            s.setLong(1, accountId);
+            s.executeUpdate();
         }
     }
 

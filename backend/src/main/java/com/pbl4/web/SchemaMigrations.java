@@ -8,7 +8,7 @@ import java.sql.Statement;
 import java.util.List;
 
 /**
- * Versioned schema migrations for the SQLite database, applied in order 1..7 at startup.
+ * Versioned schema migrations for the SQLite database, applied in order 1..8 at startup.
  *
  * <p>Each migration is additive and recorded in {@code schema_versions}. Two steps are deliberately
  * re-run on every start because they are idempotent repairs that older releases always performed:
@@ -44,7 +44,8 @@ final class SchemaMigrations {
         Migration.repair(SchemaMigrations::ensureChatAndMicrophoneTables),
         Migration.versioned(5, SchemaMigrations::v5OwnerLease),
         Migration.versioned(6, SchemaMigrations::v6ChatSession),
-        Migration.versioned(7, SchemaMigrations::v7Activities));
+        Migration.versioned(7, SchemaMigrations::v7Activities),
+        Migration.versioned(8, SchemaMigrations::v8Indexes));
 
     private SchemaMigrations() {
     }
@@ -150,6 +151,12 @@ final class SchemaMigrations {
             + "score INTEGER CHECK(score BETWEEN 0 AND 10), feedback TEXT, reviewed_at INTEGER, "
             + "UNIQUE(activity_id,account_id))");
         s.execute("CREATE INDEX activity_submissions_activity ON activity_submissions(activity_id,submitted_at)");
+    }
+
+    private static void v8Indexes(Statement s) throws SQLException {
+        s.execute("CREATE INDEX IF NOT EXISTS classrooms_owner ON classrooms(owner_id)");
+        s.execute("CREATE INDEX IF NOT EXISTS join_requests_account ON join_requests(account_id,status)");
+        s.execute("CREATE INDEX IF NOT EXISTS classroom_members_account ON classroom_members(account_id)");
     }
 
     /** Open records from the previous server process have an unknown departure time. */
