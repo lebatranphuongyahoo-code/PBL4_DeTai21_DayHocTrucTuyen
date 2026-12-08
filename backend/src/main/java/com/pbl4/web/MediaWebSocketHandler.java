@@ -56,6 +56,9 @@ import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorato
  *       {@link #leave} which takes a Peer monitor and must not happen under a room lock.</li>
  *   <li>Binary media frames take only the room lock (briefly) and the sender's rate lock, so 20 ms audio is
  *       never blocked by chat, joins or SQLite.</li>
+ *   <li>{@code Peer.rateLock} is a leaf lock: it only guards two timestamps and a counter, no other lock is
+ *       taken inside it, and the binary relay releases the room lock before taking it, so the two are never
+ *       nested in practice.</li>
  *   <li>There is no global handler monitor. Rooms are independent, so a busy room cannot stall another.</li>
  * </ul>
  */
