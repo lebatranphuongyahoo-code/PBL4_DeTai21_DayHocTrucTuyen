@@ -1,32 +1,37 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const path=require('node:path');
-const Module=require('node:module');
-const ts=require('typescript');
+const {loadSource}=require('./helpers/load.cjs');
 const React=require('react');
 
 function harness({owned=true,open=true,role='STUDENT'}={}){
   const slots=[],effects=[];let cursor=0,tree,delayedDetail;
   const detail={id:1,name:'QA class',owner:'Owner',owned,members:[],meetingOpen:open,meetingId:open?10:null};
   const initial=[{id:1,name:'QA class',owned,members:1},{id:2,name:'Other class',owned,members:1}];
-  const calls=[],Media=()=>null,History=()=>null;
+  const calls=[];
   const hooks={...React,
     useState(initial){const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return[slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
     useRef(initial){const i=cursor++;return slots[i]??(slots[i]={current:initial});},useEffect(effect){effects.push(effect);},
   };
-  const filename=path.join(__dirname,'../src/Classes.tsx'),compiled=new Module(filename,module);compiled.paths=module.paths;
-  compiled.require=name=>name==='react'?hooks:name==='./ClassroomMedia'?{ClassroomMedia:Media}:name==='./MeetingHistory'?{MeetingHistoryPanel:History}:name==='./api'?{api:async(url)=>{
-    if(delayedDetail&&/^\/rooms\/\d+$/.test(url)){const pending=delayedDetail;delayedDetail=null;return pending.promise;}
-    calls.push(url);if(url.endsWith('/meeting/start')){detail.meetingOpen=true;detail.meetingId=(detail.meetingId??10)+1;}
-    if(url.endsWith('/meeting/end'))detail.meetingOpen=false;
-    const id=Number(url.match(/^\/rooms\/(\d+)$/)?.[1]);
-    return{room:structuredClone(id===2?{...detail,id:2,name:'Other class'}:detail),rooms:initial,requests:[],joinStatuses:[]};
-  }}:name.startsWith('./')?new Proxy({},{get:()=>()=>null}):require(name);
-  compiled._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,filename);
-  function render(){cursor=0;tree=compiled.exports.Classes({user:{username:'qa',displayName:'QA',role},token:'qa',initial,onLogout(){},logoutBusy:false,logoutError:''});return tree;}
-  function nodes(node,parents=[]){if(Array.isArray(node))return node.flatMap(x=>nodes(x,parents));if(!node||typeof node!=='object')return[];return[{node,parents},...nodes(node.props?.children,[...parents,node])];}
-  function text(node){if(Array.isArray(node))return node.map(text).join('');if(node==null||typeof node==='boolean')return'';return typeof node==='object'?text(node.props?.children):String(node);}
+  const Media=()=>null,History=()=>null;
+  const stub=()=>null;
+  const mocks={
+    ClassroomMedia:{ClassroomMedia:Media},MeetingHistory:{MeetingHistoryPanel:History},
+    PasswordDialog:{PasswordDialog:stub},RoomEntryDialog:{RoomEntryDialog:stub},ClassManagement:{ClassManagement:stub},Activities:{Activities:stub},
+    ConfirmDialog:{useConfirm:()=>async()=>true},
+    api:{api:async(url)=>{
+      if(delayedDetail&&/^\/rooms\/\d+$/.test(url)){const pending=delayedDetail;delayedDetail=null;return pending.promise;}
+      calls.push(url);if(url.endsWith('/meeting/start')){detail.meetingOpen=true;detail.meetingId=(detail.meetingId??10)+1;}
+      if(url.endsWith('/meeting/end'))detail.meetingOpen=false;
+      const id=Number(url.match(/^\/rooms\/(\d+)$/)?.[1]);
+      return{room:structuredClone(id===2?{...detail,id:2,name:'Other class'}:detail),rooms:initial,requests:[],joinStatuses:[]};
+    }},
+  };
+  const compiled=loadSource('Classes',{react:hooks,mocks});
+  const mockTypes=new Set([Media,History,stub]);
+  function render(){cursor=0;tree=compiled.Classes({user:{username:'qa',displayName:'QA',role},token:'qa',initial,onLogout(){},logoutBusy:false,logoutError:''});return tree;}
+  function children(node){return typeof node.type==='function'&&!mockTypes.has(node.type)?node.type(node.props):node.props?.children;}
+  function nodes(node,parents=[]){if(Array.isArray(node))return node.flatMap(x=>nodes(x,parents));if(!node||typeof node!=='object')return[];return[{node,parents},...nodes(children(node),[...parents,node])];}
+  function text(node){if(Array.isArray(node))return node.map(text).join('');if(node==null||typeof node==='boolean')return'';return typeof node==='object'?text(children(node)):String(node);}
   const component=type=>nodes(tree).find(x=>x.node.type===type);
   async function settle(){await new Promise(setImmediate);await new Promise(setImmediate);render();}
   async function click(label,index=0){const node=nodes(tree).filter(x=>x.node.type==='button'&&(x.node.props['aria-label']||text(x.node))===label)[index]?.node;assert.ok(node,'Button '+label+' exists');node.props.onClick();await settle();}

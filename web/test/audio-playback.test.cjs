@@ -5,9 +5,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 test('a burst of packets does not schedule overlapping audio from one sender', () => {
-  const text = fs.readFileSync(path.join(__dirname, '../src/ClassroomMedia.tsx'), 'utf8');
+  const text = fs.readFileSync(path.join(__dirname, '../src/classroom/useAudioPlayback.ts'), 'utf8');
   const start = text.indexOf('  function playPacket(');
-  const body = text.slice(start, text.indexOf('  useEffect(', start))
+  const body = text.slice(start, text.indexOf('  /** Forget', start))
     .replace('data: ArrayBuffer', 'data');
   const starts = [];
   const context = {
