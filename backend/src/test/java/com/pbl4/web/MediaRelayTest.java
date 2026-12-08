@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class MediaRelayTest {
     @DynamicPropertySource static void properties(DynamicPropertyRegistry registry) {
         registry.add("app.database",()->Path.of("target","relay-"+UUID.randomUUID()+".db").toString());
+        // These tests revoke access straight in the service layer, so they rely on the batched fallback sweep.
+        registry.add("app.media.sweep-ms",()->"500");
     }
     @LocalServerPort int port;
     @Autowired Database db;
@@ -57,15 +59,17 @@ class MediaRelayTest {
         return client.newWebSocketBuilder().header("Origin",origin).buildAsync(URI.create("ws://127.0.0.1:"+port+"/ws/classroom?ticket="+ticket),listener).get(5,TimeUnit.SECONDS);
     }
 
-    @Test void quickTunnelOriginCanOpenMediaSocket() throws Exception {
+    /** B-i: the default origin list no longer trusts every quick-tunnel host; localhost still works. */
+    @Test void quickTunnelOriginIsRejectedByDefaultButLocalhostIsAccepted() throws Exception {
         auth.register(new AuthService.Registration("tunnelowner","Tunnel owner","Strong!23",null));
         var owner=TestAccounts.asTeacher(db,"tunnelowner");
         var room=rooms.create(owner,"Tunnel class");
         meetingSvc.setMeeting(owner,room.id(),true);
         var session=auth.login(new AuthService.Login("tunnelowner","Strong!23"));
         try(var client=HttpClient.newHttpClient()) {
+            assertThrows(Exception.class,()->connect(client,session.token(),new Listener(),"https://powder-ultra-thomas-model.trycloudflare.com"));
             Listener listener=new Listener();
-            var socket=connect(client,session.token(),listener,"https://powder-ultra-thomas-model.trycloudflare.com");
+            var socket=connect(client,session.token(),listener,"http://localhost:5173");
             try { socket.sendText("{\"type\":\"join\",\"roomId\":"+room.id()+"}",true).join(); listener.joined(); }
             finally { socket.abort(); }
         }

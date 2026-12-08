@@ -1,11 +1,15 @@
 package com.pbl4.web;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -16,8 +20,11 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAccumulator;
+import java.util.concurrent.atomic.LongAdder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.BinaryMessage;
@@ -29,13 +36,31 @@ import org.springframework.web.socket.handler.BinaryWebSocketHandler;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 
 /**
- * Classroom relay: independent bounded queues keep a slow recipient off the receive thread.
+ * Classroom relay. Access rights are checked once, when a connection joins a room, and cached on the
+ * {@link Peer}; relaying a packet or a chat line never touches SQLite for each recipient. Revocation is
+ * proactive ({@link #disconnectMember}, {@link #disconnectSession}, {@link #disconnectAccount},
+ * {@link #endMeeting}, called by the REST layer) with {@link #sweep()} as a slow, batched safety net.
  *
- * <p>Locking model, outermost first: the handler monitor (connect/disconnect/control commands, also taken by
- * REST controllers that change membership), then {@code synchronized(peer)} for one connection's text
- * commands, then {@code synchronized(MediaControls)} per room. Binary media frames never take the handler
- * monitor: they only use the per-room lock and the sender's rate lock, so 20 ms audio is not blocked by chat
- * or SQLite work.
+ * <p><b>Lock ordering</b> (always acquire left to right, never the other way round):
+ * <pre>
+ *   Peer monitor  -&gt;  RoomState.chatLock  -&gt;  RoomState.controls (the per-room lock)  -&gt;  Peer.rateLock
+ *   Database monitor is a leaf: it may be taken under a Peer monitor or chatLock, never the reverse, and
+ *   NEVER while holding a room lock.
+ * </pre>
+ * Rules that keep this deadlock free:
+ * <ul>
+ *   <li>A thread holds at most one room lock at a time (join/leave swap rooms one after the other).</li>
+ *   <li>SQLite work (join history, chat insert, microphone block, heartbeat) happens outside the room lock.</li>
+ *   <li>Sending never blocks: it only enqueues on the recipient's own bounded executor. A recipient that cannot
+ *       keep up is closed from a separate virtual thread ({@link #closeSoon}), because closing runs
+ *       {@link #leave} which takes a Peer monitor and must not happen under a room lock.</li>
+ *   <li>Binary media frames take only the room lock (briefly) and the sender's rate lock, so 20 ms audio is
+ *       never blocked by chat, joins or SQLite.</li>
+ *   <li>{@code Peer.rateLock} is a leaf lock: it only guards two timestamps and a counter, no other lock is
+ *       taken inside it, and the binary relay releases the room lock before taking it, so the two are never
+ *       nested in practice.</li>
+ *   <li>There is no global handler monitor. Rooms are independent, so a busy room cannot stall another.</li>
+ * </ul>
  */
 @Component
 public class MediaWebSocketHandler extends BinaryWebSocketHandler {
@@ -50,27 +75,63 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
     private static final Logger log = LoggerFactory.getLogger(MediaWebSocketHandler.class);
     private static final Set<String> CONTROL_TYPES = Set.of("screen-request", "screen-cancel", "screen-start",
         "screen-review", "screen-revoke", "mic-lock", "mic-request", "mic-review", "mic-block", "screen-grant");
+    private static final Set<String> MEMBER_CONTROLS = Set.of("screen-request", "screen-cancel", "screen-start",
+        "mic-request");
+
+    /** Cumulative relay counters, exposed by {@code GET /api/admin/media/stats}. */
+    public record Stats(int connections, int rooms, long audioRelayed, long audioDropped, long screenRelayed,
+                        long screenDropped, long maxQueueLength, int maxConnections, int maxPerRoom) {}
 
     private final ClassroomService rooms;
     private final MeetingService meetings;
     private final MediaTicketService tickets;
+    private final MediaAccessQueries queries;
+    private final int maxConnections;
+    private final int maxPerRoom;
     private final ObjectMapper json = new ObjectMapper();
-    private final ConcurrentMap<Long, MediaControls> controls = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Long, RoomState> roomStates = new ConcurrentHashMap<>();
     private final AtomicLong sourceIds = new AtomicLong();
+    private final AtomicInteger open = new AtomicInteger();
     private final ConcurrentMap<String, Peer> connections = new ConcurrentHashMap<>();
+    private final LongAdder audioRelayed = new LongAdder();
+    private final LongAdder audioDropped = new LongAdder();
+    private final LongAdder screenRelayed = new LongAdder();
+    private final LongAdder screenDropped = new LongAdder();
+    private final LongAccumulator maxQueue = new LongAccumulator(Math::max, 0);
+
+    /**
+     * Everything the relay knows about one room. {@link #controls} doubles as the per-room lock; {@link #peers}
+     * is the set of connections currently joined, so broadcasting never scans other rooms.
+     */
+    private static final class RoomState {
+        final MediaControls controls = new MediaControls();
+        final Set<Peer> peers = ConcurrentHashMap.newKeySet();
+        /** Reserved seats (joined or joining); enforces {@code app.media.max-per-room} atomically. */
+        final AtomicInteger seats = new AtomicInteger();
+        /** Keeps chat lines in the same order in the database and on the wire. */
+        final Object chatLock = new Object();
+        volatile boolean blocksLoaded;
+        /** Set when the meeting ended: peers leaving silently skip the O(n) presence/controls fan-out. */
+        volatile boolean closed;
+    }
 
     /**
      * One WebSocket connection. Outgoing messages go through a single-thread executor with a bounded queue
      * so one slow client can only hurt itself (media is dropped, control messages disconnect it).
+     * The account, display name and room grant are cached here at join time.
      */
     private static final class Peer {
         final ConcurrentWebSocketSessionDecorator socket;
+        final String peerId;
         final String sessionHash;
         final long sourceId;
         final String username;
+        volatile Database.Account account;
+        volatile String displayName;
         long historyId;
         long meetingId;
         volatile boolean owner;
+        volatile RoomState state;
         final ThreadPoolExecutor sends;
         final AtomicInteger queuedBytes = new AtomicInteger();
         final AtomicLong droppedMedia = new AtomicLong();
@@ -82,40 +143,57 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         long chatAt;
         int audioBurst;
 
-        Peer(WebSocketSession raw, String sessionHash, long sourceId, String username) {
+        Peer(WebSocketSession raw, MediaTicketService.Grant grant, long sourceId) {
             this.socket = new ConcurrentWebSocketSessionDecorator(raw, 2000, MAX_QUEUED_BYTES);
-            this.sessionHash = sessionHash;
+            this.peerId = raw.getId();
+            this.sessionHash = grant.sessionHash();
             this.sourceId = sourceId;
-            this.username = username;
+            this.account = grant.user();
+            this.username = grant.user().username();
+            this.displayName = grant.user().displayName();
             this.sends = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(PEER_QUEUE_CAPACITY),
                 Thread.ofVirtual().name("media-send-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
             this.sends.allowCoreThreadTimeOut(true);
         }
     }
 
-    public MediaWebSocketHandler(ClassroomService rooms, MeetingService meetings, MediaTicketService tickets) {
+    public MediaWebSocketHandler(ClassroomService rooms, MeetingService meetings, MediaTicketService tickets,
+                                 MediaAccessQueries queries,
+                                 @Value("${app.media.max-connections:128}") int maxConnections,
+                                 @Value("${app.media.max-per-room:40}") int maxPerRoom) {
         this.rooms = rooms;
         this.meetings = meetings;
         this.tickets = tickets;
+        this.queries = queries;
+        this.maxConnections = maxConnections;
+        this.maxPerRoom = maxPerRoom;
     }
 
     @Override
-    public synchronized void afterConnectionEstablished(WebSocketSession raw) {
+    public void afterConnectionEstablished(WebSocketSession raw) {
         var grant = tickets.consumeGrant(queryTicket(raw));
-        if (grant == null || connections.size() >= 128) {
+        if (grant == null) {
             close(raw, CloseStatus.POLICY_VIOLATION);
+            return;
+        }
+        if (open.incrementAndGet() > maxConnections) {
+            open.decrementAndGet();
+            close(raw, new CloseStatus(1013, "server-full"));
             return;
         }
         raw.setBinaryMessageSizeLimit(MAX_SCREEN + 1);
         raw.setTextMessageSizeLimit(4096);
-        var peer = new Peer(raw, grant.sessionHash(), sourceIds.incrementAndGet(), grant.user().username());
+        var peer = new Peer(raw, grant, sourceIds.incrementAndGet());
         connections.put(raw.getId(), peer);
         send(peer, text(Map.of("type", "ready")));
     }
 
-    /** Text commands are serialized by the handler monitor and then per peer, so join/leave cannot interleave. */
+    /**
+     * Text commands of one connection run one at a time (the container delivers them sequentially) under that
+     * peer's monitor, so join/leave of the same connection cannot interleave with a concurrent disconnect.
+     */
     @Override
-    protected synchronized void handleTextMessage(WebSocketSession raw, TextMessage message) {
+    protected void handleTextMessage(WebSocketSession raw, TextMessage message) {
         Peer peer = connections.get(raw.getId());
         if (peer == null) {
             return;
@@ -148,44 +226,45 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
             leave(peer);
             return;
         }
-        var user = tickets.current(peer.sessionHash);
-        if (user == null) {
-            disconnect(peer);
-            return;
-        }
         if (type.equals("join")) {
-            join(peer, user, command);
+            join(peer, command);
             return;
         }
-        if (peer.room == 0 || !valid(peer)) {
+        RoomState state = peer.state;
+        if (peer.room == 0 || state == null) {
             return;
         }
-        if (control(peer, type, command)) {
+        if (control(peer, state, type, command)) {
             return;
         }
         if (type.equals("ping")) {
             if (peer.owner) {
-                meetings.ownerHeartbeat(user, peer.room);
+                meetings.ownerHeartbeat(peer.account, peer.room);
             }
             send(peer, text(Map.of("type", "pong")));
             return;
         }
         if (type.equals("chat")) {
-            chat(peer, user, command);
+            chat(peer, state, command);
         } else if (type.equals("screen-stop")) {
-            var state = controls.get(peer.room);
-            synchronized (state) {
-                if (state.presenter.equals(peer.socket.getId())) {
-                    state.presenter = "";
-                    broadcast(peer.room, Map.of("type", "screen-stop"));
-                    publishControls(peer.room);
+            synchronized (state.controls) {
+                if (state.controls.presenter.equals(peer.peerId)) {
+                    state.controls.presenter = "";
+                    broadcast(state, Map.of("type", "screen-stop"));
+                    publishControls(state);
                 }
             }
         }
     }
 
-    private void join(Peer peer, Database.Account user, JsonNode command) throws SQLException {
+    /** Runs under the peer monitor. Authorizes once against SQLite and caches the grant on the peer. */
+    private void join(Peer peer, JsonNode command) throws SQLException {
         long room = command.path("roomId").asLong(0);
+        var user = tickets.current(peer.sessionHash);
+        if (user == null) {
+            disconnect(peer);
+            return;
+        }
         boolean owner = meetings.mediaAccess(user, room);
         long meetingId = rooms.detail(user, room).meetingId();
         long requestedMeeting = command.path("meetingId").asLong(0);
@@ -196,38 +275,104 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
             return;
         }
         leave(peer);
-        peer.historyId = meetings.joinHistory(user, room);
-        peer.room = room;
-        peer.owner = owner;
-        if (!controls.containsKey(room)) {
-            var state = new MediaControls();
-            state.microphoneBlocks.addAll(meetings.blockedMicrophones(room));
-            controls.put(room, state);
+        RoomState state = roomStates.computeIfAbsent(room, k -> new RoomState());
+        int seat = state.seats.incrementAndGet();
+        if (!owner && seat > maxPerRoom) {
+            state.seats.decrementAndGet();
+            rejectRoomFull(peer);
+            return;
         }
+        long historyId;
+        Set<String> blocks = null;
+        try {
+            historyId = meetings.joinHistory(user, room);
+            if (!state.blocksLoaded) {
+                blocks = meetings.blockedMicrophones(room);
+            }
+        } catch (SQLException | RuntimeException failure) {
+            state.seats.decrementAndGet();
+            throw failure;
+        }
+        peer.account = user;
+        peer.displayName = user.displayName();
+        peer.historyId = historyId;
         peer.meetingId = meetingId;
+        peer.owner = owner;
+        peer.room = room;
+        peer.state = state;
+        if (blocks != null) {
+            synchronized (state.controls) {
+                if (!state.blocksLoaded) {
+                    state.controls.microphoneBlocks.addAll(blocks);
+                    state.blocksLoaded = true;
+                }
+            }
+        }
+        state.peers.add(peer);
+        if (roomStates.get(room) != state) {
+            // endMeeting raced with this join and already tore the room down: do not stay in a dead room.
+            leave(peer);
+            throw new AuthService.Failure(409, "Buổi học đã kết thúc. Hãy tải lại trạng thái lớp.", Map.of());
+        }
         if (owner) {
             meetings.ownerHeartbeat(user, room);
         }
-        send(peer, text(Map.of("type", "joined", "roomId", room, "meetingId", peer.meetingId)));
-        send(peer, text(Map.of("type", "chat-history", "meetingId", peer.meetingId,
-            "messages", meetings.messages(user, room, peer.meetingId, Long.MAX_VALUE))));
-        broadcast(room, Map.of("type", "presence", "username", user.username(), "state", "joined"));
-        publishControls(room);
+        send(peer, text(Map.of("type", "joined", "roomId", room, "meetingId", meetingId)));
+        send(peer, text(Map.of("type", "chat-history", "meetingId", meetingId,
+            "messages", historyWithNames(meetings.messages(user, room, meetingId, Long.MAX_VALUE)))));
+        broadcast(state, presence(peer, "joined"));
+        publishControls(state);
     }
 
-    private void chat(Peer peer, Database.Account user, JsonNode command) throws SQLException {
+    /** Contract C1: each history entry carries {@code displayName}; serialized as maps, not as the record. */
+    private List<Map<String, Object>> historyWithNames(List<MeetingService.ChatMessage> messages) throws SQLException {
+        var names = queries.displayNames(messages.stream().map(MeetingService.ChatMessage::username).toList());
+        var result = new ArrayList<Map<String, Object>>(messages.size());
+        for (var m : messages) {
+            var entry = new LinkedHashMap<String, Object>();
+            entry.put("id", m.id());
+            entry.put("username", m.username());
+            entry.put("displayName", names.getOrDefault(m.username(), m.username()));
+            entry.put("text", m.text());
+            entry.put("sentAt", m.sentAt());
+            entry.put("meetingId", m.meetingId());
+            result.add(entry);
+        }
+        return result;
+    }
+
+    private static Map<String, Object> presence(Peer peer, String state) {
+        return Map.of("type", "presence", "username", peer.username, "displayName", peer.displayName, "state", state);
+    }
+
+    /** Tells the client why before closing, then closes with 1013 "room-full". Written directly, not queued. */
+    private void rejectRoomFull(Peer peer) {
+        try {
+            peer.socket.sendMessage(text(Map.of("type", "error", "code", "room-full",
+                "message", "Phòng học đã đủ người. Hãy thử lại sau.")));
+        } catch (IOException | RuntimeException ignored) {
+            // The close frame below still carries the reason.
+        }
+        disconnect(peer, new CloseStatus(1013, "room-full"));
+    }
+
+    /** SQLite insert and broadcast share {@code chatLock} so ids and delivery order agree; no room lock is held. */
+    private void chat(Peer peer, RoomState state, JsonNode command) throws SQLException {
         String content = command.path("text").asText("").strip();
         long now = System.nanoTime();
         if (content.isEmpty() || content.length() > 500 || now - peer.chatAt < 200_000_000L) {
             return;
         }
-        var saved = meetings.postMessage(user, peer.room, peer.meetingId, content);
-        peer.chatAt = now;
-        broadcast(peer.room, Map.of("type", "chat", "id", saved.id(), "username", saved.username(),
-            "text", saved.text(), "sentAt", saved.sentAt(), "meetingId", saved.meetingId()));
+        synchronized (state.chatLock) {
+            var saved = meetings.postMessage(peer.account, peer.room, peer.meetingId, content);
+            peer.chatAt = now;
+            broadcast(state, Map.of("type", "chat", "id", saved.id(), "username", saved.username(),
+                "displayName", peer.displayName, "text", saved.text(), "sentAt", saved.sentAt(),
+                "meetingId", saved.meetingId()));
+        }
     }
 
-    /** Per-room lock + in-memory authorization keeps 20ms audio/screen relay off the global lock and SQLite. */
+    /** Per-room lock + cached authorization keeps 20ms audio/screen relay off any global lock and off SQLite. */
     @Override
     protected void handleBinaryMessage(WebSocketSession raw, BinaryMessage message) {
         Peer sender = connections.get(raw.getId());
@@ -235,7 +380,8 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
             return;
         }
         long room = sender.room;
-        if (room == 0) {
+        RoomState state = sender.state;
+        if (room == 0 || state == null) {
             return;
         }
         ByteBuffer input = message.getPayload().asReadOnlyBuffer();
@@ -250,16 +396,12 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
             return;
         }
         try {
-            var state = controls.get(room);
-            if (state == null) {
-                return;
-            }
-            synchronized (state) {
+            synchronized (state.controls) {
                 if (kind == SCREEN) {
-                    if (!state.presenter.equals(sender.socket.getId())) {
+                    if (!state.controls.presenter.equals(sender.peerId)) {
                         return;
                     }
-                } else if (!state.microphoneAllowed(sender.socket.getId(), sender.username, sender.owner)) {
+                } else if (!state.controls.microphoneAllowed(sender.peerId, sender.username, sender.owner)) {
                     return;
                 }
             }
@@ -293,10 +435,12 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
                 input.rewind();
                 input.get(packet);
             }
-            var binary = new BinaryMessage(packet);
-            for (Peer target : connections.values()) {
-                if (target != sender && target.room == room && target.socket.isOpen()) {
-                    sendMedia(target, binary);
+            // One BinaryMessage per recipient: its ByteBuffer is consumed (position advanced) by the socket write,
+            // so sharing a single instance between the peers' send threads would corrupt or truncate frames.
+            // The byte[] itself is never modified after this point, so it can be shared safely.
+            for (Peer target : state.peers) {
+                if (target != sender) {
+                    sendMedia(target, new BinaryMessage(packet), kind == AUDIO);
                 }
             }
         } catch (RuntimeException unavailable) {
@@ -306,42 +450,21 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         }
     }
 
-    /** Re-checks session and membership against the database; disconnects the peer when access is gone. */
-    private boolean valid(Peer peer) {
-        if (peer.room == 0) {
-            return false;
-        }
-        try {
-            var user = tickets.current(peer.sessionHash);
-            if (user != null) {
-                meetings.mediaAccess(user, peer.room);
-                return true;
-            }
-        } catch (AuthService.Failure denied) {
-            if (denied.getMessage().startsWith("Buổi học đã kết thúc")) {
-                disconnect(peer, new CloseStatus(4000, "meeting-ended"));
-                return false;
-            }
-        } catch (SQLException denied) {
-            // Revoke existing connections as well.
-        }
-        disconnect(peer);
-        return false;
-    }
-
     /** Media is best-effort: when the recipient's queue is full the frame is dropped instead of queued. */
-    private void sendMedia(Peer peer, BinaryMessage message) {
+    private void sendMedia(Peer peer, BinaryMessage message, boolean audio) {
         if (!peer.socket.isOpen()) {
             return;
         }
         int bytes = message.getPayloadLength();
-        if (peer.sends.getQueue().size() >= MEDIA_QUEUE_SOFT_LIMIT || peer.queuedBytes.get() + bytes > MEDIA_SOFT_BYTES) {
-            peer.droppedMedia.incrementAndGet();
+        int queued = peer.sends.getQueue().size();
+        maxQueue.accumulate(queued);
+        if (queued >= MEDIA_QUEUE_SOFT_LIMIT || peer.queuedBytes.get() + bytes > MEDIA_SOFT_BYTES) {
+            dropped(peer, audio);
             return;
         }
         if (peer.queuedBytes.addAndGet(bytes) > MEDIA_SOFT_BYTES) {
             peer.queuedBytes.addAndGet(-bytes);
-            peer.droppedMedia.incrementAndGet();
+            dropped(peer, audio);
             return;
         }
         try {
@@ -353,15 +476,21 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
                 } catch (IOException | RuntimeException failure) {
                     log.warn("Media send failed source={} room={} cause={}", peer.sourceId, peer.room,
                         failure.getClass().getSimpleName());
-                    disconnect(peer, new CloseStatus(1011, "send-failed"));
+                    closeSoon(peer, new CloseStatus(1011, "send-failed"));
                 } finally {
                     peer.queuedBytes.addAndGet(-bytes);
                 }
             });
+            (audio ? audioRelayed : screenRelayed).increment();
         } catch (RejectedExecutionException congested) {
             peer.queuedBytes.addAndGet(-bytes);
-            peer.droppedMedia.incrementAndGet();
+            dropped(peer, audio);
         }
+    }
+
+    private void dropped(Peer peer, boolean audio) {
+        peer.droppedMedia.incrementAndGet();
+        (audio ? audioDropped : screenDropped).increment();
     }
 
     /** Control/text messages must not be lost: a recipient that cannot keep up is disconnected instead. */
@@ -372,7 +501,7 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         int bytes = message.getPayloadLength();
         if (peer.queuedBytes.addAndGet(bytes) > MAX_QUEUED_BYTES) {
             peer.queuedBytes.addAndGet(-bytes);
-            disconnect(peer, new CloseStatus(1013, "slow-recipient"));
+            closeSoon(peer, new CloseStatus(1013, "slow-recipient"));
             return;
         }
         try {
@@ -384,119 +513,143 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
                 } catch (IOException | RuntimeException failure) {
                     log.warn("Media send failed source={} room={} cause={}", peer.sourceId, peer.room,
                         failure.getClass().getSimpleName());
-                    disconnect(peer, new CloseStatus(1011, "send-failed"));
+                    closeSoon(peer, new CloseStatus(1011, "send-failed"));
                 } finally {
                     peer.queuedBytes.addAndGet(-bytes);
                 }
             });
         } catch (RejectedExecutionException slow) {
             peer.queuedBytes.addAndGet(-bytes);
-            disconnect(peer, new CloseStatus(1013, "slow-recipient"));
+            closeSoon(peer, new CloseStatus(1013, "slow-recipient"));
         }
     }
 
-    /** Presenter/microphone permissions; all state changes happen under the per-room {@link MediaControls} lock. */
-    private boolean control(Peer peer, String type, JsonNode command) throws SQLException {
+    /** Disconnects from another thread so callers that hold a room lock never run {@link #leave} themselves. */
+    private void closeSoon(Peer peer, CloseStatus status) {
+        Thread.startVirtualThread(() -> disconnect(peer, status));
+    }
+
+    /**
+     * Presenter/microphone permissions. State changes happen under the per-room lock; the SQLite write that
+     * persists a microphone block is done first, outside the lock.
+     */
+    private boolean control(Peer peer, RoomState state, String type, JsonNode command) throws SQLException {
         if (!CONTROL_TYPES.contains(type)) {
             return false;
         }
-        var state = controls.computeIfAbsent(peer.room, k -> new MediaControls());
-        synchronized (state) {
-            String id = peer.socket.getId();
-            String targetId = command.path("peerId").asText();
-            Peer target = connections.get(targetId);
-            if (type.equals("screen-request")) {
-                if (!peer.owner && !state.presenter.equals(id)) {
-                    state.screenRequests.add(id);
-                }
-            } else if (type.equals("screen-cancel")) {
-                state.screenRequests.remove(id);
-            } else if (type.equals("screen-start")) {
-                if (peer.owner || state.presenter.equals(id)) {
-                    if (!state.presenter.equals(id)) {
-                        broadcast(peer.room, Map.of("type", "screen-stop"));
-                    }
-                    state.presenter = id;
-                }
-            } else if (type.equals("mic-request")) {
-                if (!state.microphoneAllowed(id, peer.username, peer.owner)) {
-                    state.microphoneRequests.add(id);
-                }
-            } else {
-                if (!peer.owner) {
-                    send(peer, text(Map.of("type", "error", "message", "Chỉ người dạy được quản lý quyền media.")));
-                    return true;
-                }
-                ownerControl(peer, type, command, state, targetId, target);
-            }
-            publishControls(peer.room);
+        String id = peer.peerId;
+        String targetId = command.path("peerId").asText();
+        Peer target = connections.get(targetId);
+        if (!MEMBER_CONTROLS.contains(type) && !peer.owner) {
+            send(peer, text(Map.of("type", "error", "message", "Chỉ người dạy được quản lý quyền media.")));
             return true;
         }
+        boolean validTarget = target != null && target.room == peer.room && !target.owner;
+        if (validTarget && type.equals("mic-block")) {
+            meetings.blockMicrophone(peer.account, peer.room, target.username, command.path("blocked").asBoolean());
+        } else if (validTarget && type.equals("mic-review") && command.path("approve").asBoolean()) {
+            meetings.blockMicrophone(peer.account, peer.room, target.username, false);
+        }
+        var controls = state.controls;
+        synchronized (controls) {
+            if (type.equals("screen-request")) {
+                if (!peer.owner && !controls.presenter.equals(id)) {
+                    controls.screenRequests.add(id);
+                }
+            } else if (type.equals("screen-cancel")) {
+                controls.screenRequests.remove(id);
+            } else if (type.equals("screen-start")) {
+                if (peer.owner || controls.presenter.equals(id)) {
+                    if (!controls.presenter.equals(id)) {
+                        broadcast(state, Map.of("type", "screen-stop"));
+                    }
+                    controls.presenter = id;
+                }
+            } else if (type.equals("mic-request")) {
+                if (!controls.microphoneAllowed(id, peer.username, peer.owner)) {
+                    controls.microphoneRequests.add(id);
+                }
+            } else {
+                ownerControl(state, type, command, targetId, validTarget ? target : null);
+            }
+            publishControls(state);
+        }
+        return true;
     }
 
-    private void ownerControl(Peer peer, String type, JsonNode command, MediaControls state, String targetId,
-                              Peer target) throws SQLException {
+    /** Caller holds the room lock. */
+    private void ownerControl(RoomState state, String type, JsonNode command, String targetId, Peer target) {
+        var controls = state.controls;
         if (type.equals("mic-lock")) {
-            state.microphonesLocked = command.path("locked").asBoolean();
-            state.microphoneGrants.clear();
-            state.microphoneRequests.clear();
+            controls.microphonesLocked = command.path("locked").asBoolean();
+            controls.microphoneGrants.clear();
+            controls.microphoneRequests.clear();
         } else if (type.equals("screen-revoke")) {
-            state.presenter = "";
-            broadcast(peer.room, Map.of("type", "screen-stop"));
-        } else if (target != null && target.room == peer.room && !target.owner) {
+            controls.presenter = "";
+            broadcast(state, Map.of("type", "screen-stop"));
+        } else if (target != null) {
             boolean approve = command.path("approve").asBoolean();
             if (type.equals("mic-block")) {
-                boolean blocked = command.path("blocked").asBoolean();
-                meetings.blockMicrophone(tickets.current(peer.sessionHash), peer.room, target.username, blocked);
-                if (blocked) {
-                    state.microphoneBlocks.add(target.username);
-                    state.microphoneGrants.remove(targetId);
+                if (command.path("blocked").asBoolean()) {
+                    controls.microphoneBlocks.add(target.username);
+                    controls.microphoneGrants.remove(targetId);
                 } else {
-                    state.microphoneBlocks.remove(target.username);
+                    controls.microphoneBlocks.remove(target.username);
                 }
             } else if (type.equals("screen-grant")) {
-                broadcast(peer.room, Map.of("type", "screen-stop"));
-                state.presenter = targetId;
-                state.screenRequests.remove(targetId);
+                broadcast(state, Map.of("type", "screen-stop"));
+                controls.presenter = targetId;
+                controls.screenRequests.remove(targetId);
                 send(target, text(Map.of("type", "notice",
                     "message", "Chủ lớp đã mời bạn trình bày. Bấm Chia sẻ bài giảng để chọn nguồn.")));
             } else if (type.equals("screen-review")) {
-                if (state.screenRequests.remove(targetId) && approve) {
-                    broadcast(peer.room, Map.of("type", "screen-stop"));
-                    state.presenter = targetId;
+                if (controls.screenRequests.remove(targetId) && approve) {
+                    broadcast(state, Map.of("type", "screen-stop"));
+                    controls.presenter = targetId;
                 }
             } else if (type.equals("mic-review")) {
-                state.microphoneRequests.remove(targetId);
+                controls.microphoneRequests.remove(targetId);
                 if (approve) {
-                    meetings.blockMicrophone(tickets.current(peer.sessionHash), peer.room, target.username, false);
-                    state.microphoneBlocks.remove(target.username);
-                    state.microphoneGrants.add(targetId);
+                    controls.microphoneBlocks.remove(target.username);
+                    controls.microphoneGrants.add(targetId);
                 } else {
-                    state.microphoneGrants.remove(targetId);
+                    controls.microphoneGrants.remove(targetId);
                 }
             }
         }
     }
 
-    private void publishControls(long room) {
-        var state = controls.get(room);
-        if (state == null) {
-            return;
-        }
-        synchronized (state) {
-            var participants = connections.values().stream().filter(p -> p.room == room).map(p -> Map.of(
-                "peerId", p.socket.getId(), "sourceId", Long.toString(p.sourceId), "username", p.username,
-                "owner", p.owner,
-                "micAllowed", state.microphoneAllowed(p.socket.getId(), p.username, p.owner),
-                "screenRequested", state.screenRequests.contains(p.socket.getId()),
-                "micRequested", state.microphoneRequests.contains(p.socket.getId()),
-                "micBlocked", state.microphoneBlocks.contains(p.username))).toList();
-            for (Peer peer : connections.values()) {
-                if (peer.room == room) {
-                    send(peer, text(Map.of("type", "controls", "peerId", peer.socket.getId(),
-                        "presenter", state.presenter, "microphonesLocked", state.microphonesLocked,
-                        "participants", participants)));
+    /**
+     * Sends every member the same participant list (serialized once) with their own {@code peerId}.
+     * Takes the room lock so snapshots reach each peer in the order they were taken (sending only enqueues).
+     */
+    private void publishControls(RoomState state) {
+        var controls = state.controls;
+        synchronized (controls) {
+            var participants = new ArrayList<Map<String, Object>>();
+            for (Peer p : state.peers) {
+                var entry = new LinkedHashMap<String, Object>();
+                entry.put("peerId", p.peerId);
+                entry.put("sourceId", Long.toString(p.sourceId));
+                entry.put("username", p.username);
+                entry.put("displayName", p.displayName);
+                entry.put("owner", p.owner);
+                entry.put("micAllowed", controls.microphoneAllowed(p.peerId, p.username, p.owner));
+                entry.put("screenRequested", controls.screenRequests.contains(p.peerId));
+                entry.put("micRequested", controls.microphoneRequests.contains(p.peerId));
+                entry.put("micBlocked", controls.microphoneBlocks.contains(p.username));
+                participants.add(entry);
+            }
+            try {
+                String tail = ",\"presenter\":" + json.writeValueAsString(controls.presenter)
+                    + ",\"microphonesLocked\":" + controls.microphonesLocked
+                    + ",\"participants\":" + json.writeValueAsString(participants) + "}";
+                for (Peer peer : state.peers) {
+                    send(peer, new TextMessage("{\"type\":\"controls\",\"peerId\":"
+                        + json.writeValueAsString(peer.peerId) + tail));
                 }
+            } catch (JsonProcessingException impossible) {
+                throw new IllegalStateException(impossible);
             }
         }
     }
@@ -509,52 +662,62 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         }
     }
 
-    private void broadcast(long room, Map<String, ?> event) {
+    /** Serializes once, then enqueues to every joined peer of the room. No SQLite, no room lock needed. */
+    private void broadcast(RoomState state, Map<String, ?> event) {
         var message = text(event);
-        for (Peer peer : connections.values()) {
-            if (peer.room == room && valid(peer)) {
-                send(peer, message);
-            }
+        for (Peer peer : state.peers) {
+            send(peer, message);
         }
     }
 
+    /**
+     * Removes the peer from its room (idempotent). Holds the peer monitor; the SQLite write for attendance
+     * runs outside any room lock. The username comes from the peer, not from a session lookup.
+     */
     private void leave(Peer peer) {
-        long room = peer.room;
-        peer.room = 0;
-        if (room == 0) {
-            return;
-        }
-        try {
-            meetings.leaveHistory(peer.historyId);
-        } catch (SQLException failure) {
-            log.error("Unable to record media departure source={} room={}", peer.sourceId, room, failure);
-        }
-        peer.historyId = 0;
-        var state = controls.get(room);
-        if (state != null) {
-            synchronized (state) {
-                boolean presenting = state.presenter.equals(peer.socket.getId());
-                state.remove(peer.socket.getId());
-                if (presenting) {
-                    broadcast(room, Map.of("type", "screen-stop"));
-                }
-                publishControls(room);
+        synchronized (peer) {
+            RoomState state = peer.state;
+            long room = peer.room;
+            if (state == null || room == 0) {
+                return;
             }
+            peer.room = 0;
+            peer.state = null;
+            state.peers.remove(peer);
+            state.seats.decrementAndGet();
+            long history = peer.historyId;
+            peer.historyId = 0;
+            try {
+                meetings.leaveHistory(history);
+            } catch (SQLException failure) {
+                log.error("Unable to record media departure source={} room={}", peer.sourceId, room, failure);
+            }
+            boolean presenting;
+            synchronized (state.controls) {
+                presenting = state.controls.presenter.equals(peer.peerId);
+                state.controls.remove(peer.peerId);
+            }
+            if (state.closed) {
+                return;
+            }
+            if (presenting) {
+                broadcast(state, Map.of("type", "screen-stop"));
+            }
+            publishControls(state);
+            broadcast(state, presence(peer, "left"));
         }
-        var user = tickets.current(peer.sessionHash);
-        broadcast(room, Map.of("type", "presence", "username", user == null ? "Thành viên" : user.username(),
-            "state", "left"));
     }
 
-    private synchronized void disconnect(Peer peer) {
+    private void disconnect(Peer peer) {
         disconnect(peer, new CloseStatus(1008, "session-or-membership-revoked"));
     }
 
     /** Removing from {@code connections} first makes the teardown run exactly once per peer. */
-    private synchronized void disconnect(Peer peer, CloseStatus status) {
-        if (!connections.remove(peer.socket.getId(), peer)) {
+    private void disconnect(Peer peer, CloseStatus status) {
+        if (!connections.remove(peer.peerId, peer)) {
             return;
         }
+        open.decrementAndGet();
         log.info("Media closed source={} room={} code={} reason={}", peer.sourceId, peer.room, status.getCode(),
             status.getReason());
         leave(peer);
@@ -562,16 +725,19 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         close(peer.socket, status);
     }
 
-    public synchronized void endMeeting(long room) {
-        for (Peer peer : connections.values()) {
-            if (peer.room == room) {
-                disconnect(peer, new CloseStatus(4000, "meeting-ended"));
-            }
+    /** Tears the room down: called by the REST layer after it closed the meeting in the database. */
+    public void endMeeting(long room) {
+        RoomState state = roomStates.remove(room);
+        if (state == null) {
+            return;
         }
-        controls.remove(room);
+        state.closed = true;
+        for (Peer peer : List.copyOf(state.peers)) {
+            disconnect(peer, new CloseStatus(4000, "meeting-ended"));
+        }
     }
 
-    public synchronized void disconnectMember(long room, String username) {
+    public void disconnectMember(long room, String username) {
         if (username == null) {
             return;
         }
@@ -582,7 +748,7 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         }
     }
 
-    public synchronized void disconnectSession(String sessionHash) {
+    public void disconnectSession(String sessionHash) {
         if (sessionHash == null) {
             return;
         }
@@ -593,7 +759,7 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         }
     }
 
-    public synchronized void disconnectAccount(String username) {
+    public void disconnectAccount(String username) {
         if (username == null) {
             return;
         }
@@ -604,13 +770,36 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         }
     }
 
-    /** Once per second: drop connections whose session or membership was revoked. */
-    @Scheduled(fixedDelay = 1000)
-    public synchronized void sweep() {
+    /**
+     * Fallback for revocations nobody announced (for example a membership removed straight in the database):
+     * every {@code app.media.sweep-ms} (default 20 s) all connections are re-checked with three batched
+     * queries instead of one transaction per peer. A failing query never revokes anybody.
+     */
+    @Scheduled(fixedDelayString = "${app.media.sweep-ms:20000}")
+    public void sweep() {
+        var grants = new ArrayList<MediaAccessQueries.Grant>();
+        var peers = new ArrayList<Peer>();
         for (Peer peer : connections.values()) {
-            if (peer.room != 0) {
-                valid(peer);
-            } else if (tickets.current(peer.sessionHash) == null) {
+            peers.add(peer);
+            grants.add(new MediaAccessQueries.Grant(peer.sessionHash, peer.account.id(), peer.room));
+        }
+        Map<MediaAccessQueries.Grant, MediaAccessQueries.Verdict> verdicts;
+        try {
+            verdicts = queries.verdicts(grants);
+        } catch (SQLException failure) {
+            log.warn("Media access sweep skipped: {}", failure.getMessage());
+            return;
+        }
+        for (int i = 0; i < peers.size(); i++) {
+            Peer peer = peers.get(i);
+            var grant = grants.get(i);
+            var verdict = verdicts.get(grant);
+            if (verdict == null || verdict == MediaAccessQueries.Verdict.VALID || peer.room != grant.room()) {
+                continue;
+            }
+            if (verdict == MediaAccessQueries.Verdict.MEETING_ENDED) {
+                disconnect(peer, new CloseStatus(4000, "meeting-ended"));
+            } else {
                 disconnect(peer);
             }
         }
@@ -618,7 +807,7 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
 
     /** Every 5 seconds: end meetings whose owner has been silent for 10 minutes. */
     @Scheduled(fixedDelay = 5000)
-    public synchronized void closeAbandonedMeetings() {
+    public void closeAbandonedMeetings() {
         try {
             for (long id : meetings.closeAbandonedMeetings(System.currentTimeMillis())) {
                 endMeeting(id);
@@ -627,6 +816,18 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
         } catch (SQLException failure) {
             log.error("Unable to close abandoned meetings", failure);
         }
+    }
+
+    /** Snapshot of the cumulative counters (reads are not atomic across fields; fine for monitoring). */
+    public Stats stats() {
+        int activeRooms = 0;
+        for (RoomState state : roomStates.values()) {
+            if (!state.peers.isEmpty()) {
+                activeRooms++;
+            }
+        }
+        return new Stats(connections.size(), activeRooms, audioRelayed.sum(), audioDropped.sum(),
+            screenRelayed.sum(), screenDropped.sum(), maxQueue.get(), maxConnections, maxPerRoom);
     }
 
     @Override
