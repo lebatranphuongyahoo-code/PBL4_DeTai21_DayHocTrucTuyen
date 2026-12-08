@@ -11,7 +11,8 @@ type Props = {
   placeholder?: string;
 };
 
-export function StyledSelect({ id, ariaLabel, value, options, onChange, disabled = false, placeholder = 'Chọn một mục' }: Props) {
+export function StyledSelect(props: Props) {
+  const { id, ariaLabel, value, options, onChange, disabled = false, placeholder = 'Chọn một mục' } = props;
   const generatedId = useId().replace(/:/g, '');
   const listId = id ?? 'styled-select-'+generatedId;
   const root = useRef<HTMLDivElement>(null);
@@ -59,10 +60,48 @@ export function StyledSelect({ id, ariaLabel, value, options, onChange, disabled
   }
 
   return <div className="styled-select" ref={root}>
-    <button id={id} type="button" className="styled-select-trigger" role="combobox" aria-label={ariaLabel} aria-expanded={open} aria-haspopup="listbox" aria-controls={listId+'-list'} aria-activedescendant={open&&options[activeIndex]?listId+'-option-'+activeIndex:undefined} disabled={disabled} onClick={() => { setActiveIndex(selectedIndex < 0 ? 0 : selectedIndex); setOpen(current => !current); }} onKeyDown={keyDown}>
+    <button
+      id={id}
+      type="button"
+      className="styled-select-trigger"
+      role="combobox"
+      aria-label={ariaLabel}
+      aria-expanded={open}
+      aria-haspopup="listbox"
+      aria-controls={listId + '-list'}
+      aria-activedescendant={open && options[activeIndex] ? listId + '-option-' + activeIndex : undefined}
+      disabled={disabled}
+      onClick={() => {
+        setActiveIndex(selectedIndex < 0 ? 0 : selectedIndex);
+        setOpen(current => !current);
+      }}
+      onKeyDown={keyDown}
+    >
       <span className={!selected?'is-placeholder':''}>{selected?.label ?? placeholder}</span>
       <svg className={'styled-select-chevron'+(open?' is-open':'')} viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
     </button>
-    {open&&<div id={listId+'-list'} className="styled-select-menu" role="listbox" aria-label={ariaLabel}>{options.map((option,index)=><div id={listId+'-option-'+index} key={option.value} role="option" aria-selected={option.value===value} className={'styled-select-option'+(index===activeIndex?' is-active':'')} onMouseEnter={()=>setActiveIndex(index)} onMouseDown={event=>event.preventDefault()} onClick={()=>choose(index)}>{option.label}{option.value===value&&<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>}</div>)}</div>}
+    {open && (
+      <div id={listId + '-list'} className="styled-select-menu" role="listbox" aria-label={ariaLabel}>
+        {options.map((option, index) => (
+          <div
+            id={listId + '-option-' + index}
+            key={option.value}
+            role="option"
+            aria-selected={option.value === value}
+            className={'styled-select-option' + (index === activeIndex ? ' is-active' : '')}
+            onMouseEnter={() => setActiveIndex(index)}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => choose(index)}
+          >
+            {option.label}
+            {option.value === value && (
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="m4 10 4 4 8-8" />
+              </svg>
+            )}
+          </div>
+        ))}
+      </div>
+    )}
   </div>;
 }
