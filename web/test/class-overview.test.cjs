@@ -72,7 +72,7 @@ test('a student can join classes but sees no class-creation controls',async()=>{
   assert.doesNotMatch(h.text(),/Tạo lớp/);
 });
 test('a closed-room poll delayed across Start cannot replace the newly joined meeting',async()=>{
-  const previous={document:global.document,window:global.window};global.document={hidden:false};global.window={setInterval(){return 1;},clearInterval(){}};
+  const previous={document:global.document,window:global.window};global.document={hidden:false};global.window={setInterval(){return 1;},clearInterval(){},addEventListener(){},removeEventListener(){},location:{hash:""},history:{replaceState(){}}};
   let cleanup;
   try{
     const h=harness({open:false});await h.click('Mở lớp');const resolve=h.delayNextDetail();cleanup=h.startPolling();await h.click('Bắt đầu buổi học');assert.ok(h.media());const id=h.media().node.props.meetingId;

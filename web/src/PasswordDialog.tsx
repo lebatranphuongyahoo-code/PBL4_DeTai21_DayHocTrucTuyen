@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { api } from './api';
+import { useModalDialog } from './useModalDialog';
 
 type Props = { token: string; onClose: () => void; onChanged: () => void };
 
@@ -8,11 +9,7 @@ export function PasswordDialog({ token, onClose, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
+  useModalDialog(dialog);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

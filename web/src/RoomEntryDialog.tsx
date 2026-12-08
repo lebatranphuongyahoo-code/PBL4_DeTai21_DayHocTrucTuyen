@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useModalDialog } from './useModalDialog';
 
 type Props = {
   teacher: boolean;
@@ -12,11 +13,7 @@ export function RoomEntryDialog({ teacher, busy, message, onClose, onSubmit }: P
   const ref = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState('');
 
-  useEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
+  useModalDialog(ref);
 
   return (
     <dialog ref={ref} className="room-entry-dialog" aria-labelledby="room-entry-title" onCancel={onClose}>
