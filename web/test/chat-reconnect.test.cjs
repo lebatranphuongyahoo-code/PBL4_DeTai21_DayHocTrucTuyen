@@ -1,9 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const path=require('node:path');
-const Module=require('node:module');
-const ts=require('typescript');
+const {loadSource}=require('./helpers/load.cjs');
 
 test('reconnect starts a contiguous recent page after more than 50 offline messages',async()=>{
   const state=[],effects=[],sockets=[];let index=0,ended=0,checked=0;
@@ -13,16 +10,14 @@ test('reconnect starts a contiguous recent page after more than 50 offline messa
     useEffect(effect){effects.push(effect);},
   };
   class Socket{static OPEN=1;constructor(){sockets.push(this);}close(){}send(){}}
-  const filename=path.join(__dirname,'../src/ClassroomMedia.tsx');
-  const compiled=new Module(filename,module);compiled.paths=module.paths;
-  compiled.require=name=>name==='react'?hooks:name==='./api'?{api:async()=>({ticket:'qa'})}:name==='./Icons'?{Icon:()=>null}:name==='./chat'?{mergeChat:(a,b)=>[...new Map([...a,...b].map(m=>[m.id,m])).values()].sort((a,b)=>a.id-b.id)}:name==='./mediaPacing'?{adjustScreenRate:(fps)=>({fps,clearSince:null})}:require(name);
   const previous={window:global.window,location:global.location,WebSocket:global.WebSocket,document:global.document};
   global.document={};
   global.window={setInterval(){return 1;},clearInterval(){},clearTimeout(){}};
   global.location={origin:'http://localhost'};global.WebSocket=Socket;
   try{
-    compiled._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,filename);
-    compiled.exports.ClassroomMedia({meetingOpen:true,meetingId:1,roomId:1,roomName:'QA',ownerName:'Owner',owned:false,token:'qa',user:{username:'member',displayName:'Member'},onMeetingEnded(){ended++;},onCheckMeeting(){checked++;}});
+    const compiled=loadSource('ClassroomMedia',{react:hooks,mocks:{api:{api:async()=>({ticket:'qa'})},Icons:{Icon:()=>null},mediaPacing:{adjustScreenRate:(fps)=>({fps,clearSince:null})},
+      chat:{mergeChat:(a,b)=>[...new Map([...a,...b].map(m=>[m.id,m])).values()].sort((a,b)=>a.id-b.id)}}});
+    compiled.ClassroomMedia({meetingOpen:true,meetingId:1,roomId:1,roomName:'QA',ownerName:'Owner',owned:false,token:'qa',user:{username:'member',displayName:'Member'},onMeetingEnded(){ended++;},onCheckMeeting(){checked++;}});
     const connect=effects[effects.length-1];let cleanup=connect();await new Promise(setImmediate);
     const history=(socket,start)=>socket.onmessage({data:JSON.stringify({type:'chat-history',meetingId:1,messages:Array.from({length:50},(_,i)=>({id:start+i,username:'member',text:'Message',sentAt:1,meetingId:1}))})});
     history(sockets[0],101);cleanup();cleanup=connect();await new Promise(setImmediate);history(sockets[1],201);
@@ -45,16 +40,14 @@ test('transient websocket drop schedules automatic reconnect while 1008 does not
     useEffect(effect){effects.push(effect);},
   };
   class Socket{static OPEN=1;constructor(){sockets.push(this);}close(){}send(){}}
-  const filename=path.join(__dirname,'../src/ClassroomMedia.tsx');
-  const compiled=new Module(filename,module);compiled.paths=module.paths;
-  compiled.require=name=>name==='react'?hooks:name==='./api'?{api:async()=>({ticket:'qa'})}:name==='./Icons'?{Icon:()=>null}:name==='./chat'?{mergeChat:(a,b)=>[...a,...b]}:name==='./mediaPacing'?{adjustScreenRate:(fps)=>({fps,clearSince:null})}:require(name);
   const previous={window:global.window,location:global.location,WebSocket:global.WebSocket,document:global.document};
   global.document={};
   global.window={setInterval(){return 1;},clearInterval(){},setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},clearTimeout(){}};
   global.location={origin:'http://localhost'};global.WebSocket=Socket;
   try{
-    compiled._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,filename);
-    compiled.exports.ClassroomMedia({meetingOpen:true,meetingId:1,roomId:1,roomName:'QA',ownerName:'Owner',owned:false,token:'qa',user:{username:'member',displayName:'Member'},onMeetingEnded(){},onCheckMeeting(){}});
+    const compiled=loadSource('ClassroomMedia',{react:hooks,mocks:{api:{api:async()=>({ticket:'qa'})},Icons:{Icon:()=>null},mediaPacing:{adjustScreenRate:(fps)=>({fps,clearSince:null})},
+      chat:{mergeChat:(a,b)=>[...a,...b]}}});
+    compiled.ClassroomMedia({meetingOpen:true,meetingId:1,roomId:1,roomName:'QA',ownerName:'Owner',owned:false,token:'qa',user:{username:'member',displayName:'Member'},onMeetingEnded(){},onCheckMeeting(){}});
     const connect=effects[effects.length-1];let cleanup=connect();await new Promise(setImmediate);
     sockets[0].onclose({code:1006});
     assert.equal(timers.length,1,'transient disconnect must schedule auto-reconnect');
