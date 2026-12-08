@@ -23,6 +23,8 @@ final class WsProbe implements WebSocket.Listener {
     private final java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
     private final StringBuilder text = new StringBuilder();
     WebSocket socket;
+    /** When set (load tests), each complete binary frame is handed here on arrival instead of being queued. */
+    volatile java.util.function.Consumer<byte[]> onPacket;
 
     static WsProbe connect(HttpClient client, int port, String ticket) throws Exception {
         var probe = new WsProbe();
@@ -54,7 +56,12 @@ final class WsProbe implements WebSocket.Listener {
         data.get(chunk);
         bytes.writeBytes(chunk);
         if (last) {
-            packets.add(bytes.toByteArray());
+            var hook = onPacket;
+            if (hook != null) {
+                hook.accept(bytes.toByteArray());
+            } else {
+                packets.add(bytes.toByteArray());
+            }
             bytes.reset();
         }
         ws.request(1);
