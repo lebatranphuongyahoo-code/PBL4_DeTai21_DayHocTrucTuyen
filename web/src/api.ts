@@ -29,7 +29,7 @@ export type MeetingHistory = {
   endReason: string | null;
   connections: MeetingConnection[];
 };
-export type ChatMessage = { id: number; username: string; text: string; sentAt: number; meetingId: number | null };
+export type ChatMessage = { id: number; username: string; displayName?: string | null; text: string; sentAt: number; meetingId: number | null };
 export type MeetingHistoryReply = { ok: boolean; meetings?: MeetingHistory[]; hasLegacyChat?: boolean };
 export type ActivitySubmission = {
   accountId: number;
