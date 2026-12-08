@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { api, User, Room } from './api';
 import { Classes } from './Classes';
 import { AdminDashboard } from './AdminDashboard';
+import { ConfirmHost } from './ConfirmDialog';
 
 function App() {
   const [mode, setMode] = useState<'login'|'register'>('login');
@@ -54,4 +55,4 @@ function App() {
     <footer><span>PBL4 · Dạy học trực tuyến</span><span>Kết nối lớp học · Chia sẻ bài giảng</span></footer>
   </div>;
 }
-createRoot(document.getElementById('root')!).render(<App/>);
+createRoot(document.getElementById('root')!).render(<><App/><ConfirmHost/></>);

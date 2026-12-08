@@ -986,3 +986,11 @@ h4 {
 .auth-layout .primary-button {
   width: 100%;
 }
+
+.confirm-actions {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.confirm-dialog .confirm-actions .primary-button {
+  width: auto;
+}
