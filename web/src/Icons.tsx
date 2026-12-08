@@ -1,6 +1,8 @@
 import React from 'react';
 
-export function Icon({ name }: { name: 'home' | 'book' | 'screen' | 'mic' | 'volume' | 'leave' | 'send' | 'expand' | 'users' | 'settings' }) {
+type IconName = 'home' | 'book' | 'screen' | 'mic' | 'volume' | 'leave' | 'send' | 'expand' | 'users' | 'settings';
+
+export function Icon({ name }: { name: IconName }) {
   const paths: Record<string, React.ReactNode> = {
     home: <><path d="m3 10 9-7 9 7v11H3Z"/><path d="M9 21v-8h6v8"/></>,
     book: <><path d="M12 5c-3-2-6-2-10-1v16c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1Z"/><path d="M12 5v16"/></>,
@@ -11,7 +13,35 @@ export function Icon({ name }: { name: 'home' | 'book' | 'screen' | 'mic' | 'vol
     send: <><path d="m22 2-7 20-4-9-9-4Z"/><path d="m11 13 11-11"/></>,
     expand: <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>,
     users: <><circle cx="9" cy="7" r="4"/><path d="M2 21v-3a7 7 0 0 1 14 0v3m1-18a4 4 0 0 1 0 8m1 4a6 6 0 0 1 4 6"/></>,
-    settings: <><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="19" r="2"/></>,
+    settings: <><path d="M4 5h16M4 12h16M4 19h16"/>
+      <circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="19" r="2"/></>,
   };
-  return <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="24"
+      height="24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
+/** Logo shown at the top of the navigation rail (class pages and the admin dashboard). */
+export function RailBrand() {
+  return (
+    <div className="rail-brand" role="img" aria-label="Classroom">
+      <svg viewBox="0 0 48 56" aria-hidden="true">
+        <circle cx="24" cy="21" r="18" />
+        <path d="m9 30 15-15 15 15-15 18Z" />
+        <path d="m10 31 14 6 14-6" />
+      </svg>
+    </div>
+  );
 }
