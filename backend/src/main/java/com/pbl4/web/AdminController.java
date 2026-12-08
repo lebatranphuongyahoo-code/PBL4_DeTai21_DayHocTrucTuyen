@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** REST endpoints under {@code /api/admin}; role checks live in {@link AdminService}. */
@@ -90,8 +91,29 @@ public class AdminController {
     }
 
     @GetMapping("/users")
-    public Map<String, Object> users(Authentication a) throws SQLException {
-        return Map.of("ok", true, "users", admin.adminUsers(user(a)));
+    public Map<String, Object> users(Authentication a, @RequestParam(required = false) String status)
+            throws SQLException {
+        return Map.of("ok", true, "users", admin.adminUsers(user(a), status));
+    }
+
+    @PostMapping("/users/{account}/disable")
+    public Map<String, Object> disable(Authentication a, @PathVariable long account) throws SQLException {
+        media.disconnectAccount(admin.disableAccount(user(a), account));
+        return Map.of("ok", true);
+    }
+
+    @PostMapping("/users/{account}/enable")
+    public Map<String, Object> enable(Authentication a, @PathVariable long account) throws SQLException {
+        admin.enableAccount(user(a), account);
+        return Map.of("ok", true);
+    }
+
+    /** The temporary password is returned once, in this response only. */
+    @PostMapping("/users/{account}/reset-password")
+    public Map<String, Object> resetPassword(Authentication a, @PathVariable long account) throws SQLException {
+        var reset = admin.resetPassword(user(a), account);
+        media.disconnectAccount(reset.username());
+        return Map.of("ok", true, "temporaryPassword", reset.temporaryPassword());
     }
 
     @PostMapping("/users/{account}/teacher")

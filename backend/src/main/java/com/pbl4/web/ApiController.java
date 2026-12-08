@@ -4,6 +4,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.sql.SQLException;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.info.BuildProperties;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -25,23 +28,44 @@ public class ApiController {
     private final Database db;
     private final MediaTicketService mediaTickets;
     private final MediaWebSocketHandler media;
+    private final boolean trustProxy;
+    private final String version;
 
     public ApiController(AuthService auth, Database db, MediaTicketService mediaTickets,
-                         MediaWebSocketHandler media) {
+                         MediaWebSocketHandler media, @Value("${app.trust-proxy:false}") boolean trustProxy,
+                         ObjectProvider<BuildProperties> build) {
         this.auth = auth;
         this.db = db;
         this.mediaTickets = mediaTickets;
         this.media = media;
+        this.trustProxy = trustProxy;
+        var info = build.getIfAvailable();
+        this.version = info == null ? "dev" : info.getVersion();
     }
 
     @GetMapping("/health")
     public Map<String, Object> health() {
-        return Map.of("ok", true, "service", "classroom-java", "phase", "foundation");
+        return Map.of("ok", true, "service", "classroom-java", "version", version);
+    }
+
+    /** X-Forwarded-For is attacker-controlled unless a trusted reverse proxy sets it, hence the opt-in. */
+    private String clientIp(HttpServletRequest request) {
+        if (trustProxy) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                String first = forwarded.split(",")[0].strip();
+                if (!first.isEmpty() && first.length() <= 64) {
+                    return first;
+                }
+            }
+        }
+        return request.getRemoteAddr();
     }
 
     @PostMapping("/auth/register")
-    public ResponseEntity<?> register(@RequestBody AuthService.Registration input) throws SQLException {
-        return ResponseEntity.status(201).body(Map.of("ok", true, "user", auth.register(input)));
+    public ResponseEntity<?> register(@RequestBody AuthService.Registration input, HttpServletRequest request)
+            throws SQLException {
+        return ResponseEntity.status(201).body(Map.of("ok", true, "user", auth.register(input, clientIp(request))));
     }
 
     /** Sets or clears the HttpOnly restore cookie; the cookie only restores a bearer, it never authorizes writes. */
@@ -61,7 +85,7 @@ public class ApiController {
     @PostMapping("/auth/login")
     public Map<String, Object> login(@RequestBody AuthService.Login input, HttpServletRequest request,
                                      HttpServletResponse response) throws SQLException {
-        var session = auth.login(input);
+        var session = auth.login(input, clientIp(request));
         restoreCookie(request, response, session.token(), 8 * 60 * 60);
         return Map.of("ok", true, "user", session.user(), "token", session.token());
     }

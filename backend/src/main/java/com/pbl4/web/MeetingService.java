@@ -33,7 +33,7 @@ public class MeetingService {
     public record MeetingHistory(long id, long startedAt, Long endedAt, boolean startUncertain, String endReason,
                                  List<ConnectionHistory> connections) {}
 
-    public record ChatMessage(long id, String username, String text, long sentAt, Long meetingId) {}
+    public record ChatMessage(long id, String username, String displayName, String text, long sentAt, Long meetingId) {}
 
     private final Database db;
 
@@ -291,7 +291,7 @@ public class MeetingService {
                 s.setLong(5, current);
                 s.executeUpdate();
             }
-            return new ChatMessage(ClassroomAccess.lastInsertId(c), user.username(), clean, now, current);
+            return new ChatMessage(ClassroomAccess.lastInsertId(c), user.username(), user.displayName(), clean, now, current);
         });
     }
 
@@ -336,7 +336,7 @@ public class MeetingService {
                     }
                 }
             }
-            String sql = "SELECT m.id,a.username,m.body,m.sent_at FROM class_messages m JOIN accounts a ON a.id=m.account_id "
+            String sql = "SELECT m.id,a.username,a.display_name,m.body,m.sent_at FROM class_messages m JOIN accounts a ON a.id=m.account_id "
                 + "WHERE m.classroom_id=? AND m.session_id IS ? AND m.id<? ORDER BY m.id DESC LIMIT 50";
             try (var s = c.prepareStatement(sql)) {
                 s.setLong(1, id);
@@ -348,7 +348,7 @@ public class MeetingService {
                 s.setLong(3, before);
                 try (var r = s.executeQuery()) {
                     while (r.next()) {
-                        result.add(new ChatMessage(r.getLong(1), r.getString(2), r.getString(3), r.getLong(4), selected));
+                        result.add(new ChatMessage(r.getLong(1), r.getString(2), r.getString(3), r.getString(4), r.getLong(5), selected));
                     }
                 }
             }

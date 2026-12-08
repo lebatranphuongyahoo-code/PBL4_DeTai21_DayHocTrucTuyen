@@ -45,6 +45,11 @@ public class AuthService {
 
     private final Database db;
     private final LoginAttempts attempts = new LoginAttempts();
+    /** Per-IP windows: slow password guessing across many usernames, and mass account creation. */
+    private final LoginAttempts loginByIp =
+        new LoginAttempts(30, 60_000, "Thử đăng nhập quá nhiều lần. Hãy chờ một phút.");
+    private final LoginAttempts registerByIp =
+        new LoginAttempts(5, 10 * 60_000, "Đăng ký quá nhiều lần. Hãy thử lại sau ít phút.");
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(12);
     /** Compared against when the account does not exist so response time does not reveal valid usernames. */
     private final String dummyHash = encoder.encode("dummy-password-for-timing");
@@ -68,6 +73,14 @@ public class AuthService {
     }
 
     public User register(Registration input) throws SQLException {
+        return register(input, null);
+    }
+
+    /** {@code clientIp} null skips the per-IP limit (internal callers and tests). */
+    public User register(Registration input, String clientIp) throws SQLException {
+        if (clientIp != null) {
+            registerByIp.check(clientIp);
+        }
         String username = text(input.username());
         String displayName = text(input.displayName());
         String password = input.password() == null ? "" : input.password();
@@ -96,6 +109,13 @@ public class AuthService {
     }
 
     public Session login(Login input) throws SQLException {
+        return login(input, null);
+    }
+
+    public Session login(Login input, String clientIp) throws SQLException {
+        if (clientIp != null) {
+            loginByIp.check(clientIp);
+        }
         attempts.check(text(input.username()));
         Database.Account account = db.findAccount(text(input.username()));
         String password = input.password() == null ? "" : input.password();
@@ -110,6 +130,24 @@ public class AuthService {
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         db.saveSession(tokenHash(token), account.id(), System.currentTimeMillis() + 8 * 60 * 60 * 1000L);
         return new Session(token, publicUser(account));
+    }
+
+    /** Random password that always satisfies {@link #strong}: one of each class plus random filler. */
+    static String temporaryPassword(SecureRandom random) {
+        String upper = "ABCDEFGHJKLMNPQRSTUVWXYZ", lower = "abcdefghijkmnopqrstuvwxyz", digits = "23456789",
+            special = "!@#$%&*?";
+        String all = upper + lower + digits + special;
+        var chars = new java.util.ArrayList<Character>();
+        for (String group : new String[] {upper, lower, digits, special}) {
+            chars.add(group.charAt(random.nextInt(group.length())));
+        }
+        while (chars.size() < 14) {
+            chars.add(all.charAt(random.nextInt(all.length())));
+        }
+        java.util.Collections.shuffle(chars, random);
+        var out = new StringBuilder();
+        chars.forEach(out::append);
+        return out.toString();
     }
 
     private boolean strong(String password) {

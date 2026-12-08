@@ -5,10 +5,12 @@ import static com.pbl4.web.ClassroomAccess.isMember;
 import static com.pbl4.web.ClassroomAccess.meetingOpen;
 import static com.pbl4.web.ClassroomAccess.requireAdmin;
 
+import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
 /**
@@ -20,7 +22,12 @@ public class AdminService {
     public record AdminDetail(long id, String name, long ownerId, String ownerUsername, String ownerDisplayName,
                               String status, boolean meetingOpen, List<ClassroomService.Member> members) {}
 
+    /** Result of an admin password reset; the plain password is shown once and never stored. */
+    public record Reset(String username, String temporaryPassword) {}
+
     private final Database db;
+    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(12);
+    private final SecureRandom random = new SecureRandom();
 
     public AdminService(Database db) {
         this.db = db;
@@ -31,9 +38,47 @@ public class AdminService {
         return db.listAdminClassrooms();
     }
 
-    public List<Database.AdminUser> adminUsers(Database.Account user) throws SQLException {
+    /** {@code status} is ALL (default), ACTIVE or DISABLED. */
+    public List<Database.AdminUser> adminUsers(Database.Account user, String status) throws SQLException {
         requireAdmin(user);
-        return db.listAdminUsers();
+        String filter = status == null || status.isBlank() ? "ALL" : status.strip().toUpperCase(java.util.Locale.ROOT);
+        if (!List.of("ALL", "ACTIVE", "DISABLED").contains(filter)) {
+            throw invalid("Trạng thái lọc phải là ALL, ACTIVE hoặc DISABLED.");
+        }
+        return db.listAdminUsers(filter);
+    }
+
+    /** Looks up a target that is neither the caller nor another ADMIN; returns {@code [role,status,username]}. */
+    private String[] manageableTarget(Database.Account user, long accountId) throws SQLException {
+        requireAdmin(user);
+        String[] state = db.accountState(accountId);
+        if (state == null) {
+            throw new AuthService.Failure(404, "Không tìm thấy tài khoản.", Map.of());
+        }
+        if (user.id() == accountId || "ADMIN".equals(state[0])) {
+            throw new AuthService.Failure(409, "Không thể khóa hoặc đặt lại mật khẩu tài khoản quản trị.", Map.of());
+        }
+        return state;
+    }
+
+    /** Disables the account and revokes its sessions; returns the username so the caller can drop its sockets. */
+    public String disableAccount(Database.Account user, long accountId) throws SQLException {
+        String[] state = manageableTarget(user, accountId);
+        db.setAccountStatus(accountId, false);
+        return state[2];
+    }
+
+    public void enableAccount(Database.Account user, long accountId) throws SQLException {
+        manageableTarget(user, accountId);
+        db.setAccountStatus(accountId, true);
+    }
+
+    /** Sets a random strong temporary password and revokes every session of that account. */
+    public Reset resetPassword(Database.Account user, long accountId) throws SQLException {
+        String[] state = manageableTarget(user, accountId);
+        String temporary = AuthService.temporaryPassword(random);
+        db.resetPasswordHash(accountId, encoder.encode(temporary));
+        return new Reset(state[2], temporary);
     }
 
     public void promoteStudentToTeacher(Database.Account user, long accountId) throws SQLException {
