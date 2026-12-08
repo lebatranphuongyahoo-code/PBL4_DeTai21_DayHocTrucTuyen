@@ -23,6 +23,9 @@ class MediaRelayTest {
     @Autowired Database db;
     @Autowired AuthService auth;
     @Autowired ClassroomService rooms;
+    @Autowired MeetingService meetingSvc;
+    @Autowired ActivityService activitySvc;
+    @Autowired AdminService adminSvc;
     @Autowired MediaTicketService tickets;
     @Autowired MediaWebSocketHandler media;
     private static class Listener implements WebSocket.Listener {
@@ -58,7 +61,7 @@ class MediaRelayTest {
         auth.register(new AuthService.Registration("tunnelowner","Tunnel owner","Strong!23",null));
         var owner=TestAccounts.asTeacher(db,"tunnelowner");
         var room=rooms.create(owner,"Tunnel class");
-        rooms.setMeeting(owner,room.id(),true);
+        meetingSvc.setMeeting(owner,room.id(),true);
         var session=auth.login(new AuthService.Login("tunnelowner","Strong!23"));
         try(var client=HttpClient.newHttpClient()) {
             Listener listener=new Listener();
@@ -70,12 +73,12 @@ class MediaRelayTest {
 
     @Test void meetingChatDoesNotLeakIntoNewSessionAndHistoryIsMemberReadable() throws Exception {
         for(String name:List.of("sessionowner","sessionmember"))auth.register(new AuthService.Registration(name,name,"Strong!23",null));
-        var owner=TestAccounts.asTeacher(db,"sessionowner");var member=db.findAccount("sessionmember");long id=rooms.create(owner,"Session chat").id();rooms.add(owner,id,"sessionmember");rooms.setMeeting(owner,id,true);
+        var owner=TestAccounts.asTeacher(db,"sessionowner");var member=db.findAccount("sessionmember");long id=rooms.create(owner,"Session chat").id();rooms.add(owner,id,"sessionmember");meetingSvc.setMeeting(owner,id,true);
         long first=rooms.detail(owner,id).meetingId();var token=auth.login(new AuthService.Login("sessionmember","Strong!23")).token();String join="{\"type\":\"join\",\"roomId\":"+id+"}";
         try(var client=HttpClient.newHttpClient()){
             Listener a=new Listener();var one=connect(client,token,a);
             try{one.sendText(join,true).join();a.joined();assertTrue(a.event("chat-history").path("messages").isEmpty());one.sendText("{\"type\":\"chat\",\"text\":\"Only first meeting\"}",true).join();assertEquals(first,a.event("chat").path("meetingId").asLong());
-                synchronized(media){rooms.setMeeting(owner,id,false);media.endMeeting(id);rooms.setMeeting(owner,id,true);}assertEquals(4000,a.closed.get(4,TimeUnit.SECONDS));
+                synchronized(media){meetingSvc.setMeeting(owner,id,false);media.endMeeting(id);meetingSvc.setMeeting(owner,id,true);}assertEquals(4000,a.closed.get(4,TimeUnit.SECONDS));
             }finally{one.abort();}
             Listener stale=new Listener();var outdated=connect(client,token,stale);
             try{outdated.sendText("{\"type\":\"join\",\"roomId\":"+id+",\"meetingId\":"+first+"}",true).join();assertEquals(4000,stale.closed.get(4,TimeUnit.SECONDS),"A stale tab must not join a different meeting");}finally{outdated.abort();}
@@ -83,14 +86,14 @@ class MediaRelayTest {
             try{two.sendText(join,true).join();b.joined();var history=b.event("chat-history");assertNotEquals(first,history.path("meetingId").asLong());assertTrue(history.path("messages").isEmpty());
                 var response=client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/rooms/"+id+"/messages?meeting="+first)).header("Authorization","Bearer "+token).GET().build(),HttpResponse.BodyHandlers.ofString());assertEquals(200,response.statusCode());assertTrue(response.body().contains("Only first meeting"));
                 var meetings=client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/rooms/"+id+"/meetings")).header("Authorization","Bearer "+token).GET().build(),HttpResponse.BodyHandlers.ofString());assertEquals(200,meetings.statusCode());assertFalse(meetings.body().contains("sessionmember"),"Do not expose account connection history to members");
-            }finally{two.abort();synchronized(media){rooms.setMeeting(owner,id,false);media.endMeeting(id);}}
+            }finally{two.abort();synchronized(media){meetingSvc.setMeeting(owner,id,false);media.endMeeting(id);}}
         }
     }
 
     @Test void microphoneBlockAppliesToOtherTabsAndReconnectsUntilMeetingEnds() throws Exception {
         for(String name:List.of("blockowner","blockmember"))auth.register(new AuthService.Registration(name,name,"Strong!23",null));
         var owner=TestAccounts.asTeacher(db,"blockowner");long id=rooms.create(owner,"Block class").id();
-        rooms.add(owner,id,"blockmember");rooms.setMeeting(owner,id,true);
+        rooms.add(owner,id,"blockmember");meetingSvc.setMeeting(owner,id,true);
         var ot=auth.login(new AuthService.Login("blockowner","Strong!23")).token();
         var mt=auth.login(new AuthService.Login("blockmember","Strong!23")).token();
         String join="{\"type\":\"join\",\"roomId\":"+id+"}";
@@ -115,13 +118,13 @@ class MediaRelayTest {
                     ow.sendText("{\"type\":\"mic-block\",\"peerId\":\""+next.path("peerId").asText()+"\",\"blocked\":false}",true).join();
                     var unlocked=reconnected.controls();for(var p:unlocked.path("participants"))if(p.path("username").asText().equals("blockmember"))assertTrue(p.path("micAllowed").asBoolean());
                 } finally {again.abort();}
-            } finally {ow.abort();a.abort();b.abort();rooms.setMeeting(owner,id,false);}
+            } finally {ow.abort();a.abort();b.abort();meetingSvc.setMeeting(owner,id,false);}
         }
     }
 
     @Test void emptyRoomKeepsMicPolicyAndNewMeetingResetsIt() throws Exception {
         for(String name:List.of("emptyowner","emptymember"))auth.register(new AuthService.Registration(name,name,"Strong!23",null));
-        var owner=TestAccounts.asTeacher(db,"emptyowner");long id=rooms.create(owner,"Empty room").id();rooms.add(owner,id,"emptymember");rooms.setMeeting(owner,id,true);
+        var owner=TestAccounts.asTeacher(db,"emptyowner");long id=rooms.create(owner,"Empty room").id();rooms.add(owner,id,"emptymember");meetingSvc.setMeeting(owner,id,true);
         var ot=auth.login(new AuthService.Login("emptyowner","Strong!23")).token();var mt=auth.login(new AuthService.Login("emptymember","Strong!23")).token();
         String join="{\"type\":\"join\",\"roomId\":"+id+"}";
         try(var client=HttpClient.newHttpClient()) {
@@ -129,18 +132,18 @@ class MediaRelayTest {
             try{ow.sendText(join,true).join();ol.joined();ol.controls();ow.sendText("{\"type\":\"mic-lock\",\"locked\":true}",true).join();assertTrue(ol.controls().path("microphonesLocked").asBoolean());ow.sendClose(1000,"leave").join();ol.closed.get(4,TimeUnit.SECONDS);}finally{ow.abort();}
             Listener ml=new Listener();var mw=connect(client,mt,ml);
             try{mw.sendText(join,true).join();ml.joined();assertTrue(ml.controls().path("microphonesLocked").asBoolean());
-                synchronized(media){rooms.blockMicrophone(owner,id,"emptymember",true);rooms.setMeeting(owner,id,false);media.endMeeting(id);rooms.setMeeting(owner,id,true);}
+                synchronized(media){meetingSvc.blockMicrophone(owner,id,"emptymember",true);meetingSvc.setMeeting(owner,id,false);media.endMeeting(id);meetingSvc.setMeeting(owner,id,true);}
                 assertEquals(4000,ml.closed.get(4,TimeUnit.SECONDS));
             }finally{mw.abort();}
             Listener fresh=new Listener();var socket=connect(client,mt,fresh);
-            try{socket.sendText(join,true).join();fresh.joined();var state=fresh.controls();assertFalse(state.path("microphonesLocked").asBoolean());assertTrue(rooms.blockedMicrophones(id).isEmpty());for(var p:state.path("participants"))assertTrue(p.path("micAllowed").asBoolean());}
-            finally{socket.abort();synchronized(media){rooms.setMeeting(owner,id,false);media.endMeeting(id);}}
+            try{socket.sendText(join,true).join();fresh.joined();var state=fresh.controls();assertFalse(state.path("microphonesLocked").asBoolean());assertTrue(meetingSvc.blockedMicrophones(id).isEmpty());for(var p:state.path("participants"))assertTrue(p.path("micAllowed").asBoolean());}
+            finally{socket.abort();synchronized(media){meetingSvc.setMeeting(owner,id,false);media.endMeeting(id);}}
         }
     }
 
     @Test void savedChatReplaysOnReconnectAndOwnerTimeoutClosesConnectedPeers() throws Exception {
         for(String name:List.of("chatowner","chatmember"))auth.register(new AuthService.Registration(name,name,"Strong!23",null));
-        var owner=TestAccounts.asTeacher(db,"chatowner");long id=rooms.create(owner,"Replay room").id();rooms.add(owner,id,"chatmember");rooms.setMeeting(owner,id,true);
+        var owner=TestAccounts.asTeacher(db,"chatowner");long id=rooms.create(owner,"Replay room").id();rooms.add(owner,id,"chatmember");meetingSvc.setMeeting(owner,id,true);
         var token=auth.login(new AuthService.Login("chatmember","Strong!23")).token();String join="{\"type\":\"join\",\"roomId\":"+id+"}";
         try(var client=HttpClient.newHttpClient()) {
             Listener first=new Listener();var socket=connect(client,token,first);long messageId;
@@ -151,7 +154,7 @@ class MediaRelayTest {
             Listener next=new Listener();var again=connect(client,token,next);
             try{again.sendText(join,true).join();next.joined();var messages=next.event("chat-history").path("messages");assertEquals(1,messages.size());assertEquals(messageId,messages.get(0).path("id").asLong());assertEquals("Saved message",messages.get(0).path("text").asText());
                 synchronized(media){db.transaction(c->{try(var s=c.prepareStatement("UPDATE meeting_sessions SET owner_seen_at=0 WHERE classroom_id=? AND ended_at IS NULL")){s.setLong(1,id);s.executeUpdate();}return null;});media.closeAbandonedMeetings();}
-                assertEquals(4000,next.closed.get(4,TimeUnit.SECONDS));assertFalse(rooms.isMeetingOpen(id));assertEquals("OWNER_TIMEOUT",rooms.history(owner,id).get(0).endReason());
+                assertEquals(4000,next.closed.get(4,TimeUnit.SECONDS));assertFalse(meetingSvc.isMeetingOpen(id));assertEquals("OWNER_TIMEOUT",meetingSvc.history(owner,id).get(0).endReason());
                 var uri=URI.create("http://127.0.0.1:"+port+"/api/rooms/"+id+"/messages");var response=client.send(HttpRequest.newBuilder(uri).header("Authorization","Bearer "+token).GET().build(),HttpResponse.BodyHandlers.ofString());assertEquals(200,response.statusCode());assertTrue(response.body().contains("Saved message"));
             }finally{again.abort();}
         }
@@ -176,7 +179,7 @@ class MediaRelayTest {
             try {
                 ow.sendText(join,true).join();ol.joined();mw.sendText(join,true).join();ml.joined();
                 assertEquals(403,client.send(HttpRequest.newBuilder(end).header("Authorization","Bearer "+memberSession.token()).POST(HttpRequest.BodyPublishers.noBody()).build(),HttpResponse.BodyHandlers.discarding()).statusCode());
-                assertTrue(rooms.isMeetingOpen(id));
+                assertTrue(meetingSvc.isMeetingOpen(id));
                 assertEquals(200,client.send(HttpRequest.newBuilder(end).header("Authorization","Bearer "+ownerSession.token()).POST(HttpRequest.BodyPublishers.noBody()).build(),HttpResponse.BodyHandlers.discarding()).statusCode());
                 assertEquals(4000,ol.closed.get(4,TimeUnit.SECONDS));assertEquals(4000,ml.closed.get(4,TimeUnit.SECONDS));
             } finally {ow.abort();mw.abort();}
@@ -184,8 +187,8 @@ class MediaRelayTest {
             try {rw.sendText(join,true).join();assertEquals(4000,rejected.closed.get(4,TimeUnit.SECONDS));} finally {rw.abort();}
             assertEquals(200,client.send(HttpRequest.newBuilder(start).header("Authorization","Bearer "+ownerSession.token()).POST(HttpRequest.BodyPublishers.noBody()).build(),HttpResponse.BodyHandlers.discarding()).statusCode());
             Listener reopened=new Listener();var socket=connect(client,memberSession.token(),reopened);
-            try {socket.sendText(join,true).join();reopened.joined();assertEquals(2,rooms.history(owner,id).size());} finally {socket.abort();}
-            rooms.setMeeting(owner,id,false);
+            try {socket.sendText(join,true).join();reopened.joined();assertEquals(2,meetingSvc.history(owner,id).size());} finally {socket.abort();}
+            meetingSvc.setMeeting(owner,id,false);
         }
     }
 
@@ -193,7 +196,7 @@ class MediaRelayTest {
         for(String name:List.of("teacher","learner","outsider"))auth.register(new AuthService.Registration(name,name,"Strong!23",null));
         var teacher=TestAccounts.asTeacher(db,"teacher");var student=TestAccounts.asTeacher(db,"learner");
         var first=rooms.create(teacher,"First class");var second=rooms.create(student,"Other class");
-        rooms.setMeeting(teacher,first.id(),true);rooms.setMeeting(student,second.id(),true);
+        meetingSvc.setMeeting(teacher,first.id(),true);meetingSvc.setMeeting(student,second.id(),true);
         rooms.add(teacher,first.id(),"learner");rooms.add(student,second.id(),"outsider");
         var teacherSession=auth.login(new AuthService.Login("teacher","Strong!23"));
         var studentSession=auth.login(new AuthService.Login("learner","Strong!23"));
@@ -247,7 +250,7 @@ class MediaRelayTest {
                 assertEquals(2,senders.size());assertTrue(senders.contains(studentSource));
                 rooms.remove(teacher,first.id(),student.id());assertEquals(1008,sl.closed.get(4,TimeUnit.SECONDS));
                 db.deleteSession(AuthService.tokenHash(otherSession.token()));assertEquals(1008,ol.closed.get(4,TimeUnit.SECONDS));
-                var history=rooms.history(teacher,first.id()).get(0).connections();
+                var history=meetingSvc.history(teacher,first.id()).get(0).connections();
                 assertEquals(3,history.size());
                 assertTrue(history.stream().anyMatch(entry->entry.username().equals("learner")&&entry.leftAt()!=null));
                 assertTrue(history.stream().anyMatch(entry->entry.username().equals("outsider")&&entry.leftAt()!=null));
@@ -264,7 +267,7 @@ class MediaRelayTest {
         long r1=rooms.create(t1,"Parallel Room 1").id();
         long r2=rooms.create(t2,"Parallel Room 2").id();
         rooms.add(t1,r1,"room1student");rooms.add(t2,r2,"room2student");
-        rooms.setMeeting(t1,r1,true);rooms.setMeeting(t2,r2,true);
+        meetingSvc.setMeeting(t1,r1,true);meetingSvc.setMeeting(t2,r2,true);
         var tokT1=auth.login(new AuthService.Login("room1owner","Strong!23")).token();
         var tokS1=auth.login(new AuthService.Login("room1student","Strong!23")).token();
         var tokT2=auth.login(new AuthService.Login("room2owner","Strong!23")).token();
@@ -293,7 +296,7 @@ class MediaRelayTest {
                 assertNull(ls2.packets.poll(150,TimeUnit.MILLISECONDS));
             } finally {
                 wt1.abort();ws1.abort();wt2.abort();ws2.abort();
-                synchronized(media){rooms.setMeeting(t1,r1,false);media.endMeeting(r1);rooms.setMeeting(t2,r2,false);media.endMeeting(r2);}
+                synchronized(media){meetingSvc.setMeeting(t1,r1,false);media.endMeeting(r1);meetingSvc.setMeeting(t2,r2,false);media.endMeeting(r2);}
             }
         }
     }

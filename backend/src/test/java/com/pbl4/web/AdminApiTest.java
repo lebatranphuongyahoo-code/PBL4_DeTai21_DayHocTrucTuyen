@@ -23,6 +23,9 @@ class AdminApiTest {
     @Autowired Database db;
     @Autowired AuthService auth;
     @Autowired ClassroomService rooms;
+    @Autowired MeetingService meetingSvc;
+    @Autowired ActivityService activitySvc;
+    @Autowired AdminService adminSvc;
 
     @Test void onlyAdminCanUseAdminRoutesAndAdminStillNeedsMembershipForMedia() throws Exception {
         for(String name:new String[]{"adminapi","teachapi","studentapi","promoteapi"})auth.register(new AuthService.Registration(name,name,"Strong!23",null));
@@ -45,11 +48,11 @@ class AdminApiTest {
         mvc.perform(get("/api/admin/rooms").header("Authorization",studentHeader)).andExpect(status().isForbidden());
         mvc.perform(get("/api/admin/rooms/"+id).header("Authorization","Bearer "+admin))
             .andExpect(status().isOk()).andExpect(jsonPath("$.room.members[0].id").exists());
-        rooms.setMeeting(teacher,id,true);
-        org.junit.jupiter.api.Assertions.assertTrue(rooms.isMeetingOpen(id));
+        meetingSvc.setMeeting(teacher,id,true);
+        org.junit.jupiter.api.Assertions.assertTrue(meetingSvc.isMeetingOpen(id));
         mvc.perform(post("/api/admin/rooms/"+id+"/archive").header("Authorization","Bearer "+admin))
             .andExpect(status().isOk());
-        org.junit.jupiter.api.Assertions.assertFalse(rooms.isMeetingOpen(id),"Admin archiving a room must close any open meeting in DB");
+        org.junit.jupiter.api.Assertions.assertFalse(meetingSvc.isMeetingOpen(id),"Admin archiving a room must close any open meeting in DB");
         mvc.perform(get("/api/admin/rooms").header("Authorization","Bearer "+admin))
             .andExpect(status().isOk()).andExpect(jsonPath("$.rooms[0].status").value("ARCHIVED"));
         mvc.perform(get("/api/admin/rooms/"+id).header("Authorization","Bearer "+admin))
@@ -58,8 +61,8 @@ class AdminApiTest {
             .andExpect(status().isForbidden());
         mvc.perform(post("/api/admin/rooms/"+id+"/restore").header("Authorization","Bearer "+admin))
             .andExpect(status().isOk());
-        org.junit.jupiter.api.Assertions.assertFalse(rooms.isMeetingOpen(id),"Restoring an archived room must not resurrect an old meeting");
-        org.junit.jupiter.api.Assertions.assertThrows(AuthService.Failure.class,()->rooms.mediaAccess(db.findAccount("adminapi"),id));
+        org.junit.jupiter.api.Assertions.assertFalse(meetingSvc.isMeetingOpen(id),"Restoring an archived room must not resurrect an old meeting");
+        org.junit.jupiter.api.Assertions.assertThrows(AuthService.Failure.class,()->meetingSvc.mediaAccess(db.findAccount("adminapi"),id));
 
         mvc.perform(get("/api/admin/rooms").header("Authorization",teacherHeader)).andExpect(status().isForbidden());
         mvc.perform(get("/api/admin/rooms/"+id).header("Authorization",teacherHeader)).andExpect(status().isForbidden());

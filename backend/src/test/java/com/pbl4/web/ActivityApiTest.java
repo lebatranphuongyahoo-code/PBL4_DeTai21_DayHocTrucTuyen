@@ -24,6 +24,9 @@ class ActivityApiTest {
     @Autowired MockMvc mvc;
     @Autowired AuthService auth;
     @Autowired ClassroomService rooms;
+    @Autowired MeetingService meetingSvc;
+    @Autowired ActivityService activitySvc;
+    @Autowired AdminService adminSvc;
     @Autowired Database db;
 
     @Test void activityEndpointsEnforceClassRolesAndReturnFeedback() throws Exception {
@@ -43,7 +46,7 @@ class ActivityApiTest {
         mvc.perform(post("/api/rooms/{room}/activities",roomId).header("Authorization",teacherHeader).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"title\":\"Reading\",\"prompt\":\"Explain the main idea\"}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.activity.id").isNumber());
-        long activityId=rooms.activities(teacherAccount,roomId).getFirst().id();
+        long activityId=activitySvc.activities(teacherAccount,roomId).getFirst().id();
         mvc.perform(post("/api/rooms/{room}/activities/{activity}/submissions",roomId,activityId).header("Authorization",studentHeader)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"answer\":\"My answer\"}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.submission.answer").value("My answer"));

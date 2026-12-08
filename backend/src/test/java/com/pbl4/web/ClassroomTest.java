@@ -11,7 +11,7 @@ class ClassroomTest {
     @Test void ownershipApprovalAndConcurrentMembership()throws Exception {
         var db=new Database(temporary().resolve("rooms.db").toString());
         try {
-            var auth=new AuthService(db);var rooms=new ClassroomService(db);
+            var auth=new AuthService(db);var rooms=new ClassroomService(db);var meetingSvc=new MeetingService(db);var activitySvc=new ActivityService(db);var adminSvc=new AdminService(db);
             for(String username:new String[]{"teacher","other","student"})auth.register(new AuthService.Registration(username,username,"Strong!23",null));
             var teacher=TestAccounts.asTeacher(db,"teacher");var other=TestAccounts.asTeacher(db,"other");var student=db.findAccount("student");
             assertThrows(AuthService.Failure.class,()->rooms.create(student,"Lớp của tài khoản STUDENT"));
