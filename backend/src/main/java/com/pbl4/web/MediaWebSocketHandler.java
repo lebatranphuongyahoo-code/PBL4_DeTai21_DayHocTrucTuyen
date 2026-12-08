@@ -432,10 +432,12 @@ public class MediaWebSocketHandler extends BinaryWebSocketHandler {
                 input.rewind();
                 input.get(packet);
             }
-            var binary = new BinaryMessage(packet);
+            // One BinaryMessage per recipient: its ByteBuffer is consumed (position advanced) by the socket write,
+            // so sharing a single instance between the peers' send threads would corrupt or truncate frames.
+            // The byte[] itself is never modified after this point, so it can be shared safely.
             for (Peer target : state.peers) {
                 if (target != sender) {
-                    sendMedia(target, binary, kind == AUDIO);
+                    sendMedia(target, new BinaryMessage(packet), kind == AUDIO);
                 }
             }
         } catch (RuntimeException unavailable) {
