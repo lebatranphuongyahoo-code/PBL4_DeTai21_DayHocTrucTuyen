@@ -32,3 +32,15 @@ mvn -q -f backend/pom.xml test -Dgroups=load -DexcludedGroups=none -Dtest=MediaL
 - Chỉ đo 10 giây mỗi kịch bản, một lần chạy, chưa lặp lại nên chưa có độ lệch chuẩn; chưa đo cấu hình tối đa 128 kết nối / 40 người mỗi phòng.
 - Luồng audio là gói giả (không phải Opus thật), kích thước/tốc độ giống thực tế.
 - Heap là số tức thời, không phải đỉnh.
+
+## Lần chạy kiểm chứng (2026-12-08, danh sách kịch bản mặc định)
+
+Chạy lại đúng lệnh tái lập ở trên trên cùng máy, không truyền tham số chọn kịch bản, nên `MediaLoadTest` dùng danh sách mặc định (tới 60 người trong một phòng). Tổng thời gian 197 s; mọi kịch bản `sendErrors=0`, số gói `audioRelayed`/`screenRelayed` trên endpoint thống kê khớp với số gói nhận. Kịch bản 1 x 10 cho p95 audio 2,67 ms so với 2,66 ms ở lần đo trên, nên số đo ổn định giữa hai lần chạy. Heap là giá trị cuối kịch bản, phụ thuộc thời điểm GC.
+
+| Phòng x người | K audio/phòng | Gói audio nhận | p50 audio (ms) | p95 audio (ms) | p99 audio (ms) | Khung màn hình nhận | p95 màn hình (ms) | audio drop | screen drop | maxQueue | CPU tiến trình (%) | Heap (MB) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 x 10 | 1 | 4500 | 1.69 | 2.67 | 3.93 | 450 | 16.14 | 0 | 0 | 0 | 3.2 | 38 |
+| 1 x 30 | 1 | 14500 | 1.80 | 2.44 | 3.04 | 1450 | 9.66 | 0 | 0 | 1 | 3.6 | 132 |
+| 1 x 30 | 3 | 43500 | 2.40 | 3.53 | 4.27 | 1450 | 17.05 | 0 | 0 | 3 | 5.3 | 105 |
+| 1 x 60 | 3 | 88500 | 2.00 | 4.28 | 5.37 | 2950 | 13.24 | 0 | 0 | 5 | 10.8 | 132 |
+| 3 x 20 | 1 | 28500 | 1.41 | 2.66 | 3.33 | 2850 | 10.13 | 0 | 0 | 5 | 6.1 | 229 |
