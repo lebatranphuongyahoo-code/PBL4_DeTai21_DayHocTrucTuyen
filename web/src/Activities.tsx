@@ -45,6 +45,15 @@ function Submission({ item, teacher, onReview }: SubmissionProps) {
           </button>
         </form>
       )}
+      {!teacher && (
+        <p className="activity-muted">
+          {item.reviewedAt != null || item.score != null
+            ? 'Đã chấm'
+            : item.submittedAt
+              ? 'Đã nộp lúc ' + new Date(item.submittedAt).toLocaleString('vi-VN')
+              : ''}
+        </p>
+      )}
       {!teacher && item.score != null && (
         <p className="activity-feedback">
           <strong>{item.score}/10</strong>
@@ -66,6 +75,7 @@ export function Activities({ roomId, token, teacher }: Props) {
   const [prompt, setPrompt] = useState('');
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [submissions, setSubmissions] = useState<Record<number, ActivitySubmission[]>>({});
+  const [onlyUngraded, setOnlyUngraded] = useState(false);
   const base = '/rooms/' + roomId + '/activities';
 
   async function load() {
@@ -162,7 +172,12 @@ export function Activities({ roomId, token, teacher }: Props) {
         </div>
         {teacher ? (
           <div className="activity-submissions">
-            {(submissions[item.id] ?? []).map(submission => (
+            <p className="activity-muted">
+              {(submissions[item.id] ?? []).filter(value => value.answer).length}/{(submissions[item.id] ?? []).length} đã nộp
+            </p>
+            {(submissions[item.id] ?? [])
+              .filter(value => !onlyUngraded || (value.answer && value.reviewedAt == null))
+              .map(submission => (
               <Submission key={submission.accountId} item={submission} teacher onReview={next => void review(item, next)} />
             ))}
           </div>
@@ -189,6 +204,11 @@ export function Activities({ roomId, token, teacher }: Props) {
     <section className="activities-panel" aria-label="Bài tập tương tác" aria-busy={busy}>
       <div className="section-heading">
         <h2>Bài tập tương tác</h2>
+        {teacher && (
+          <label className="activity-filter">
+            <input type="checkbox" checked={onlyUngraded} onChange={event => setOnlyUngraded(event.target.checked)} /> Chưa chấm
+          </label>
+        )}
         <button className="ghost-button" disabled={busy} onClick={() => void load()}>
           Làm mới
         </button>
