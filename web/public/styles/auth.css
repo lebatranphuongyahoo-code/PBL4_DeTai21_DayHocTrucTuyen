@@ -677,3 +677,15 @@
 .primary-button:not(.round-control) {
   padding: 12px 20px;
 }
+
+/* Form field errors, password toggle and strength checklist */
+.field-error { display: block; min-height: 1.1em; margin-top: 4px; color: #b91c1c; font-size: 12.5px; }
+.password-field { position: relative; display: flex; align-items: center; }
+.password-field input { flex: 1; padding-right: 76px; }
+.password-toggle { position: absolute; right: 6px; border: 0; background: transparent; color: var(--teal); font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 6px 8px; }
+.auth-card input[aria-invalid="true"] { border-color: #dc2626; }
+.password-strength { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.password-strength progress { flex: 1; height: 6px; accent-color: var(--amber); }
+.password-strength[data-valid="true"] progress { accent-color: #16a34a; }
+.password-checklist { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: 12.5px; color: var(--muted); }
+.password-checklist li.met { color: #15803d; }

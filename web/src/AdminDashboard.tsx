@@ -1,12 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { AdminReply, AdminRoom, AdminRoomDetail, AdminUser, api, User } from './api';
+import { AdminReply, AdminRoom, AdminRoomDetail, AdminUser, AdminUsersReply, api, OkReply, ResetPasswordReply, User } from './api';
 import { useConfirm } from './ConfirmDialog';
 import { Icon, RailBrand } from './Icons';
 import { PasswordDialog } from './PasswordDialog';
 import { StyledSelect } from './StyledSelect';
+import { TempPasswordDialog } from './TempPasswordDialog';
+import { showToast } from './Toast';
 
 type Props = { user: User; token: string; onLogout: () => void; logoutBusy: boolean; logoutError: string };
 type StatusFilter = 'ALL' | 'ACTIVE' | 'ARCHIVED';
+type AccountFilter = 'ALL' | 'ACTIVE' | 'DISABLED';
+
+const ACCOUNT_STATUS_OPTIONS = [
+  { value: 'ALL', label: 'Tất cả tài khoản' },
+  { value: 'ACTIVE', label: 'Đang hoạt động' },
+  { value: 'DISABLED', label: 'Đã khóa' },
+];
 
 const STATUS_OPTIONS = [
   { value: 'ALL', label: 'Tất cả' },
@@ -41,6 +50,9 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [userQuery, setUserQuery] = useState('');
+  const [accountFilter, setAccountFilter] = useState<AccountFilter>('ALL');
+  const [tempPassword, setTempPassword] = useState<{ username: string; password: string } | null>(null);
 
   async function refresh() {
     setRoomsLoading(true);
@@ -61,7 +73,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
     setUsersLoading(true);
     setUsersError('');
     try {
-      const response = await api<AdminReply>('/admin/users', 'GET', undefined, token);
+      const response = await api<AdminUsersReply>('/admin/users', 'GET', undefined, token);
       setUsers(response.users ?? []);
       return true;
     } catch (error) {
@@ -114,7 +126,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
       setSelectedRoom(null);
       setDetails(null);
       await refresh();
-      setMessage('Đã lưu trữ lớp.');
+      showToast('Đã lưu trữ lớp.');
     });
   }
 
@@ -128,7 +140,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
     await action(async () => {
       await api('/admin/rooms/' + room.id + '/restore', 'POST', undefined, token);
       await refresh();
-      setMessage('Đã khôi phục lớp.');
+      showToast('Đã khôi phục lớp.');
     });
   }
 
@@ -140,7 +152,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
       setOwnerRoom(null);
       setOwnerUsername('');
       await refresh();
-      setMessage('Đã đổi giảng viên phụ trách.');
+      showToast('Đã đổi giảng viên phụ trách.');
     });
   }
 
@@ -154,7 +166,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
       setNewRoomTeacher('');
       const loaded = await refresh();
       if (!loaded) throw new Error('Đã tạo lớp nhưng chưa tải lại được danh sách.');
-      setMessage('Đã tạo lớp và chỉ định giảng viên phụ trách.');
+      showToast('Đã tạo lớp và chỉ định giảng viên phụ trách.');
     });
   }
 
@@ -163,7 +175,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
       await api('/admin/users/' + account.id + '/teacher', 'POST', undefined, token);
       const loaded = await refreshUsers();
       if (!loaded) throw new Error('Đã cấp quyền giảng viên nhưng chưa tải lại được danh sách người dùng.');
-      setMessage('Đã cấp quyền giảng viên cho ' + account.displayName + '.');
+      showToast('Đã cấp quyền giảng viên cho ' + account.displayName + '.');
     });
   }
 
@@ -181,7 +193,40 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
       await api('/admin/users/' + account.id + '/teacher', 'DELETE', undefined, token);
       const loaded = await refreshUsers();
       if (!loaded) throw new Error('Đã thu hồi quyền nhưng chưa tải lại được danh sách người dùng.');
-      setMessage('Đã thu hồi quyền giảng viên của ' + account.displayName + '.');
+      showToast('Đã thu hồi quyền giảng viên của ' + account.displayName + '.');
+    });
+  }
+
+  async function setAccountDisabled(account: AdminUser, disable: boolean) {
+    const accepted = await confirm({
+      title: disable ? 'Khóa tài khoản' : 'Mở khóa tài khoản',
+      message: disable
+        ? 'Khóa tài khoản @' + account.username + '? Người này sẽ bị đăng xuất và ngắt khỏi buổi học đang tham gia.'
+        : 'Mở khóa tài khoản @' + account.username + ' để đăng nhập lại?',
+      confirmLabel: disable ? 'Khóa' : 'Mở khóa',
+      danger: disable,
+    });
+    if (!accepted) return;
+    await action(async () => {
+      await api<OkReply>('/admin/users/' + account.id + (disable ? '/disable' : '/enable'), 'POST', undefined, token);
+      const loaded = await refreshUsers();
+      if (!loaded) throw new Error('Đã cập nhật nhưng chưa tải lại được danh sách người dùng.');
+      void refresh();
+      showToast(disable ? 'Đã khóa tài khoản @' + account.username + '.' : 'Đã mở khóa tài khoản @' + account.username + '.');
+    });
+  }
+
+  async function resetPassword(account: AdminUser) {
+    const accepted = await confirm({
+      title: 'Đặt lại mật khẩu',
+      message: 'Đặt lại mật khẩu của @' + account.username + '? Người này sẽ bị đăng xuất khỏi mọi thiết bị.',
+      confirmLabel: 'Đặt lại',
+      danger: true,
+    });
+    if (!accepted) return;
+    await action(async () => {
+      const reply = await api<ResetPasswordReply>('/admin/users/' + account.id + '/reset-password', 'POST', undefined, token);
+      setTempPassword({ username: account.username, password: reply.temporaryPassword });
     });
   }
 
@@ -194,7 +239,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
       const response = await api<AdminReply>('/admin/rooms/' + selectedRoom, 'GET', undefined, token);
       setDetails(response.room ?? null);
       setStudentId('');
-      setMessage('Đã chuyển học viên sang lớp đích.');
+      showToast('Đã chuyển học viên sang lớp đích.');
       await refresh();
     });
   }
@@ -206,19 +251,27 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
       (room.name + ' ' + room.ownerDisplayName + ' ' + room.ownerUsername).toLocaleLowerCase('vi').includes(query),
   );
   const teachers = users.filter(account => account.role === 'TEACHER');
+  const activeTeachers = teachers.filter(account => account.status !== 'DISABLED');
+  const userNeedle = userQuery.trim().toLocaleLowerCase('vi');
+  const visibleUsers = users.filter(
+    account =>
+      (accountFilter === 'ALL' || (account.status ?? 'ACTIVE') === accountFilter) &&
+      (account.displayName + ' ' + account.username).toLocaleLowerCase('vi').includes(userNeedle),
+  );
 
   function renderOwnerForm(room: AdminRoom) {
     return (
       <form className="admin-inline-form" onSubmit={assignOwner}>
-        <label htmlFor={'owner-' + room.id}>Tài khoản giảng viên mới</label>
-        <input
+        <span className="admin-field-label">Giảng viên mới</span>
+        <StyledSelect
           id={'owner-' + room.id}
+          ariaLabel="Giảng viên mới"
           value={ownerUsername}
-          onChange={event => setOwnerUsername(event.target.value)}
-          required
-          minLength={3}
-          maxLength={32}
-          autoComplete="off"
+          onChange={setOwnerUsername}
+          placeholder="Chọn giảng viên"
+          options={activeTeachers
+            .filter(teacher => teacher.username !== room.ownerUsername)
+            .map(teacher => ({ value: teacher.username, label: teacher.displayName + ' (@' + teacher.username + ')' }))}
         />
         <button className="primary-button" disabled={busy || !ownerUsername.trim()}>
           Gán giảng viên
@@ -282,6 +335,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
           <p>
             {room.ownerDisplayName} (@{room.ownerUsername}) · {room.members} thành viên ·{' '}
             {room.status === 'ARCHIVED' ? 'Đã lưu trữ' : 'Đang hoạt động'}
+            {room.ownerDisabled && <span className="status-badge danger"> · Giảng viên đã bị khóa</span>}
           </p>
         </div>
         <div className="admin-room-actions">
@@ -328,7 +382,10 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
     if (roomsError) {
       return (
         <p className="admin-empty" role="alert">
-          {roomsError}
+          {roomsError}{' '}
+          <button type="button" className="ghost-button" onClick={() => void refresh()}>
+            Thử lại
+          </button>
         </p>
       );
     }
@@ -345,8 +402,24 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
           <h3>{account.displayName}</h3>
           <p>
             @{account.username} · {roleLabel(account.role)}
+            {account.status === 'DISABLED' && <span className="status-badge danger"> · Đã khóa</span>}
           </p>
         </div>
+        {account.role !== 'ADMIN' && (
+          <>
+            <button
+              type="button"
+              className={account.status === 'DISABLED' ? 'ghost-button' : 'ghost-button danger'}
+              disabled={busy}
+              onClick={() => void setAccountDisabled(account, account.status !== 'DISABLED')}
+            >
+              {account.status === 'DISABLED' ? 'Mở khóa' : 'Khóa'}
+            </button>
+            <button type="button" className="ghost-button" disabled={busy} onClick={() => void resetPassword(account)}>
+              Đặt lại mật khẩu
+            </button>
+          </>
+        )}
         {account.role === 'STUDENT' && (
           <button type="button" className="ghost-button" disabled={busy} onClick={() => void promoteTeacher(account)}>
             Cấp quyền giảng viên
@@ -377,12 +450,16 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
     if (usersError) {
       return (
         <p className="admin-empty" role="alert">
-          {usersError}
+          {usersError}{' '}
+          <button type="button" className="ghost-button" onClick={() => void refreshUsers()}>
+            Thử lại
+          </button>
         </p>
       );
     }
     if (users.length === 0) return <p className="admin-empty">Chưa có tài khoản nào.</p>;
-    return <div className="admin-room-list">{users.map(account => renderUserRow(account))}</div>;
+    if (visibleUsers.length === 0) return <p className="admin-empty">Không tìm thấy tài khoản phù hợp.</p>;
+    return <div className="admin-room-list">{visibleUsers.map(account => renderUserRow(account))}</div>;
   }
 
   return (
@@ -415,7 +492,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
           onClick={() =>
             void action(async () => {
               await refresh();
-              setMessage('Đã cập nhật danh sách lớp.');
+              showToast('Đã cập nhật danh sách lớp.');
             })
           }
         >
@@ -432,7 +509,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
           <button
             type="button"
             className="primary-button"
-            disabled={busy || teachers.length === 0}
+            disabled={busy || activeTeachers.length === 0}
             onClick={() => setCreateOpen(value => !value)}
           >
             Tạo lớp
@@ -458,7 +535,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
               onChange={setNewRoomTeacher}
               disabled={busy}
               placeholder="Chọn giảng viên"
-              options={teachers.map(teacher => ({
+              options={activeTeachers.map(teacher => ({
                 value: teacher.username,
                 label: teacher.displayName + ' (@' + teacher.username + ')',
               }))}
@@ -499,8 +576,25 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
             Làm mới người dùng
           </button>
         </div>
+        {!usersLoading && !usersError && (
+          <div className="admin-filter-row">
+            <label className="admin-filter">
+              Tìm tài khoản
+              <input value={userQuery} onChange={event => setUserQuery(event.target.value)} placeholder="Tên hoặc tài khoản" />
+            </label>
+            <div className="admin-filter admin-status-filter">
+              <span className="admin-field-label">Trạng thái</span>
+              <StyledSelect
+                ariaLabel="Lọc trạng thái tài khoản"
+                value={accountFilter}
+                onChange={value => setAccountFilter(value as AccountFilter)}
+                options={ACCOUNT_STATUS_OPTIONS}
+              />
+            </div>
+          </div>
+        )}
         <p className="admin-note">
-          Cấp hoặc thu hồi quyền giảng viên. Không thể thu hồi khi tài khoản vẫn đứng tên lớp; hãy chuyển quyền sở hữu lớp
+          Khóa, mở khóa, đặt lại mật khẩu, cấp hoặc thu hồi quyền giảng viên. Không thể thu hồi khi tài khoản vẫn đứng tên lớp; hãy chuyển quyền sở hữu lớp
           trước.
         </p>
         {renderUserList()}
@@ -508,6 +602,13 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
       <p className="admin-note">
         Quyền Admin quản lý lớp không cấp quyền vào buổi học, bật mic hoặc chia sẻ màn hình.
       </p>
+      {tempPassword && (
+        <TempPasswordDialog
+          username={tempPassword.username}
+          password={tempPassword.password}
+          onClose={() => setTempPassword(null)}
+        />
+      )}
       {passwordOpen && (
         <PasswordDialog
           token={token}
