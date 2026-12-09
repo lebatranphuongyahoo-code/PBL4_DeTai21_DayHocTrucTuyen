@@ -12,6 +12,8 @@ type Pending = ConfirmOptions & { resolve: (accepted: boolean) => void };
 
 // The single <ConfirmHost/> mounted in the app registers itself here so that any component can ask
 // for a confirmation through useConfirm() without prop drilling or a context provider.
+// Element focused before the dialog opened; focus returns there once the dialog closes.
+let opener: HTMLElement | null = null;
 let showRequest: ((request: Pending) => void) | null = null;
 
 function askConfirmation(options: ConfirmOptions): Promise<boolean> {
@@ -52,6 +54,7 @@ export function ConfirmHost() {
 
   useEffect(() => {
     if (!request) return;
+    if (typeof document !== 'undefined') opener = document.activeElement as HTMLElement | null;
     dialog.current?.showModal();
     cancelButton.current?.focus();
   }, [request]);
@@ -62,6 +65,9 @@ export function ConfirmHost() {
     current.current = null;
     setRequest(null);
     pending.resolve(accepted);
+    const target = opener;
+    opener = null;
+    if (target && target.isConnected && typeof target.focus === 'function') setTimeout(() => target.focus(), 0);
   }
 
   if (!request) return null;

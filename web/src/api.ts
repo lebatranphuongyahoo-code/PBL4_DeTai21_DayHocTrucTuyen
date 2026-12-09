@@ -75,8 +75,20 @@ export type AdminRoom = {
   ownerUsername: string;
   ownerDisplayName: string;
   status: 'ACTIVE' | 'ARCHIVED';
+  ownerDisabled?: boolean;
 };
-export type AdminUser = { id: number; username: string; displayName: string; role: 'STUDENT' | 'TEACHER' | 'ADMIN'; createdAt: number };
+export type AccountStatus = 'ACTIVE' | 'DISABLED';
+export type AdminUser = {
+  id: number;
+  username: string;
+  displayName: string;
+  role: 'STUDENT' | 'TEACHER' | 'ADMIN';
+  status: AccountStatus;
+  createdAt: number;
+};
+export type AdminUsersReply = { ok: boolean; users: AdminUser[] };
+export type ResetPasswordReply = { ok: boolean; temporaryPassword: string };
+export type OkReply = { ok: boolean; message?: string };
 export type AdminRoomDetail = Omit<AdminRoom, 'members'> & { meetingOpen: boolean; members: Member[] };
 export type AdminReply = {
   ok: boolean;
@@ -87,22 +99,54 @@ export type AdminReply = {
   users?: AdminUser[];
   roomId?: number;
 };
+/** Error thrown by api(); `fields` carries the server's per-field validation messages (may be empty). */
+export class ApiError extends Error {
+  status: number;
+  fields: Record<string, string>;
+  constructor(message: string, status = 0, fields: Record<string, string> = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.fields = fields;
+  }
+}
+
+export const API_TIMEOUT_MS = 15000;
+
 export async function api<T = Reply>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
-  const response = await fetch('/api' + path, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const raw = await response.text();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  let response: Response;
+  let raw: string;
+  try {
+    response = await fetch('/api' + path, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    raw = await response.text();
+  } catch (error) {
+    if (controller.signal.aborted) throw new ApiError('Máy chủ phản hồi quá chậm. Hãy thử lại sau.');
+    throw new ApiError('Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.');
+  } finally {
+    clearTimeout(timer);
+  }
   let data: Reply;
   try {
     data = raw ? (JSON.parse(raw) as Reply) : { ok: response.ok };
   } catch {
-    throw new Error(`Máy chủ tạm thời không phản hồi đúng định dạng (HTTP ${response.status}). Hãy thử lại sau.`);
+    throw new ApiError(
+      `Máy chủ tạm thời không phản hồi đúng định dạng (HTTP ${response.status}). Hãy thử lại sau.`,
+      response.status
+    );
   }
   if (response.status === 401 && token) window.dispatchEvent(new Event('pbl4-session-expired'));
-  if (!response.ok) throw new Error(Object.values(data.errors ?? {}).join(' ') || data.message || 'Yêu cầu thất bại.');
+  if (!response.ok) {
+    const fields = data.errors ?? {};
+    throw new ApiError(Object.values(fields).join(' ') || data.message || 'Yêu cầu thất bại.', response.status, fields);
+  }
   return data as T;
 }

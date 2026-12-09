@@ -8,6 +8,8 @@ type Props = {
   busy: boolean;
   inMeeting: boolean;
   joinStatuses: JoinStatus[];
+  statusesLoaded: boolean;
+  loadError: string;
   onRefresh: () => void;
   onOpen: (roomId: number) => void;
   onCreate: () => void;
@@ -50,7 +52,7 @@ function EmptyRooms({ canCreateClass }: { canCreateClass: boolean }) {
   );
 }
 
-function JoinStatuses({ statuses }: { statuses: JoinStatus[] }) {
+function JoinStatuses({ statuses, loaded }: { statuses: JoinStatus[]; loaded: boolean }) {
   return (
     <section className="join-statuses">
       <h4>Yêu cầu của bạn</h4>
@@ -58,7 +60,9 @@ function JoinStatuses({ statuses }: { statuses: JoinStatus[] }) {
         Kết quả tự cập nhật mỗi 5 giây khi trang đang mở. Đây là kết quả yêu cầu; danh sách lớp ở bên trái thể hiện
         quyền tham gia hiện tại.
       </p>
-      {statuses.length === 0 ? (
+      {!loaded ? (
+        <p role="status">Đang tải…</p>
+      ) : statuses.length === 0 ? (
         <p>Chưa gửi yêu cầu nào.</p>
       ) : (
         statuses.map(item => (
@@ -88,6 +92,14 @@ export function ClassList(props: Props) {
           </button>
         </div>
         {openRoom && <p role="status">Bạn đang mở lớp “{openRoom.name}”. Bấm “Trang lớp” để quay lại.</p>}
+        {props.loadError && (
+          <p className="list-error" role="alert">
+            {props.loadError}{' '}
+            <button type="button" className="ghost-button" disabled={busy} onClick={props.onRefresh}>
+              Thử lại
+            </button>
+          </p>
+        )}
         <div className="rooms-list">
           {rooms.length === 0 ? (
             <EmptyRooms canCreateClass={canCreateClass} />
@@ -114,7 +126,7 @@ export function ClassList(props: Props) {
               Nhập mã lớp
             </button>
           </div>
-          <JoinStatuses statuses={joinStatuses} />
+          <JoinStatuses statuses={joinStatuses} loaded={props.statusesLoaded} />
         </aside>
       )}
     </div>

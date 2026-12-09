@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, Detail, JoinRequest, JoinStatus, Member, Room, User } from './api';
+import { api, ApiError, Detail, JoinRequest, JoinStatus, Member, Room, User } from './api';
 import { ClassList } from './ClassList';
 import { ClassManagement } from './ClassManagement';
 import { ClassOverview } from './ClassOverview';
@@ -8,6 +8,8 @@ import { useConfirm } from './ConfirmDialog';
 import { Icon, RailBrand } from './Icons';
 import { PasswordDialog } from './PasswordDialog';
 import { RoomEntryDialog } from './RoomEntryDialog';
+import { currentRoute, formatHash, navigate, Route } from './router';
+import { showToast } from './Toast';
 
 type Props = {
   user: User;
@@ -39,6 +41,10 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
   const [requests, setRequests] = useState<JoinRequest[]>([]);
   const [joinStatuses, setJoinStatuses] = useState<JoinStatus[]>([]);
   const [message, setMessage] = useState('');
+  const [listError, setListError] = useState('');
+  const [statusesLoaded, setStatusesLoaded] = useState(false);
+  // Becomes true once the route from the URL (F5 / shared link) has been applied; until then the hash is left alone.
+  const [routeReady, setRouteReady] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function refresh() {
@@ -46,6 +52,8 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     setRooms(list.rooms ?? []);
     const statuses = await api('/rooms/join-requests', 'GET', undefined, token);
     setJoinStatuses(statuses.joinStatuses ?? []);
+    setStatusesLoaded(true);
+    setListError('');
   }
 
   useEffect(() => {
@@ -65,6 +73,8 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
           if (valid()) {
             setRooms(list.rooms ?? []);
             setJoinStatuses(statuses.joinStatuses ?? []);
+            setStatusesLoaded(true);
+            setListError('');
           }
         }
         if (room) {
@@ -76,7 +86,11 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
           if (valid()) setRequests(reply.requests ?? []);
         }
       } catch (error) {
-        if (valid()) setMessage(error instanceof Error ? error.message : 'Không cập nhật được lớp. Hãy thử Làm mới.');
+        const text = error instanceof Error ? error.message : 'Không cập nhật được lớp. Hãy thử Làm mới.';
+        if (valid()) {
+          if (showingClasses) setListError(text);
+          else setMessage(text);
+        }
       } finally {
         inFlight = false;
       }
@@ -112,11 +126,11 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
       if (entryMode === 'create') {
         await api('/rooms', 'POST', { name: value }, token);
         await refresh();
-        setMessage('Đã tạo lớp. Bấm Vào lớp để bắt đầu.');
+        showToast('Đã tạo lớp. Bấm Vào lớp để bắt đầu.');
       } else {
         await api('/rooms/join-requests', 'POST', { code: value }, token);
         await refresh();
-        setMessage('Đã gửi yêu cầu. Kết quả sẽ tự cập nhật sau khi chủ lớp duyệt.');
+        showToast('Đã gửi yêu cầu. Kết quả sẽ tự cập nhật sau khi chủ lớp duyệt.');
       }
       setEntryOpen(false);
     });
@@ -233,7 +247,7 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
       setManagementOpen(false);
       setRoom(null);
       await refresh();
-      setMessage('Đã lưu trữ lớp.');
+      showToast('Đã lưu trữ lớp.');
     });
   }
 
@@ -250,7 +264,7 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
       setManagementOpen(false);
       setRoom(null);
       await refresh();
-      setMessage('Đã rút khỏi lớp.');
+      showToast('Đã rút khỏi lớp.');
     });
   }
 
@@ -262,7 +276,7 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
       }
       await api('/rooms/' + current.id + '/members', 'POST', { username }, token);
       await open(current.id);
-      setMessage('Đã thêm học viên vào lớp.');
+      showToast('Đã thêm học viên vào lớp.');
     });
   }
 
@@ -270,7 +284,7 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     void action(async () => {
       await api('/rooms/' + current.id + '/requests/' + account, 'POST', { approve }, token);
       await open(current.id);
-      setMessage(approve ? 'Đã duyệt học viên vào lớp.' : 'Đã từ chối yêu cầu tham gia.');
+      showToast(approve ? 'Đã duyệt học viên vào lớp.' : 'Đã từ chối yêu cầu tham gia.');
     });
   }
 
@@ -278,6 +292,75 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     leaveMeeting();
     setRoom(previous => (previous?.id === current.id ? { ...previous, meetingOpen: false } : previous));
   }
+
+  const route: Route =
+    !room || showingClasses
+      ? { name: 'classes' }
+      : inMeeting && showingMeeting
+        ? { name: 'meeting', id: room.id }
+        : { name: 'class', id: room.id };
+  const routeHash = formatHash(route);
+  // Always-current view of the state for the hashchange listener (registered once).
+  const latest = useRef({ room, inMeeting, showingMeeting, routeHash, routeReady });
+  latest.current = { room, inMeeting, showingMeeting, routeHash, routeReady };
+
+  async function enterRoute(target: Extract<Route, { id: number }>) {
+    try {
+      const next = await open(target.id, true);
+      if (target.name === 'meeting') {
+        if (next?.meetingOpen && next.meetingId !== null) {
+          setJoinedMeeting(next.meetingId);
+          showMeeting();
+        } else {
+          setMessage('Buổi học đã kết thúc hoặc chưa mở. Chờ chủ lớp bắt đầu.');
+        }
+      }
+    } catch (error) {
+      setShowingClasses(true);
+      navigate({ name: 'classes' }, true);
+      const denied = error instanceof ApiError && (error.status === 403 || error.status === 404);
+      setMessage(
+        denied
+          ? 'Bạn không còn quyền vào lớp này hoặc lớp không tồn tại.'
+          : error instanceof Error
+            ? error.message
+            : 'Không mở được lớp.',
+      );
+    }
+  }
+
+  // F5 / shared link: apply the route from the URL once, after the session is restored.
+  useEffect(() => {
+    const target = currentRoute();
+    if (target.name === 'class' || target.name === 'meeting') void action(() => enterRoute(target));
+    setRouteReady(true);
+  }, []);
+
+  // State -> URL: push a history entry whenever the visible screen changes.
+  useEffect(() => {
+    if (routeReady) navigate(route);
+  }, [routeHash, routeReady]);
+
+  // URL -> state: Back/Forward. Leaving the meeting screen goes through the same leaveMeeting() flow.
+  useEffect(() => {
+    function onHashChange() {
+      const now = latest.current;
+      const target = currentRoute();
+      if (!now.routeReady || formatHash(target) === now.routeHash) return;
+      if (now.inMeeting && now.showingMeeting && target.name !== 'meeting') leaveMeeting();
+      if (target.name === 'class' || target.name === 'meeting') {
+        if (now.room?.id === target.id && (target.name === 'class' || now.inMeeting)) {
+          if (target.name === 'meeting') showMeeting();
+          else showClassHome();
+        } else void action(() => enterRoute(target));
+      } else if (now.room) {
+        setManagementOpen(false);
+        setShowingClasses(true);
+      }
+    }
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const showingClassPage = !!room && !showingClasses;
   let dashboardClass = 'dashboard';
@@ -427,6 +510,8 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
           busy={busy}
           inMeeting={inMeeting}
           joinStatuses={joinStatuses}
+          statusesLoaded={statusesLoaded}
+          loadError={listError}
           onRefresh={() => void action(refresh)}
           onOpen={id => void action(() => open(id, true))}
           onCreate={() => openEntry('create')}

@@ -37,7 +37,7 @@ function harness({owned=true,open=true,role='STUDENT'}={}){
   async function click(label,index=0){const node=nodes(tree).filter(x=>x.node.type==='button'&&(x.node.props['aria-label']||text(x.node))===label)[index]?.node;assert.ok(node,'Button '+label+' exists');node.props.onClick();await settle();}
   async function join(){const panel=component(History);assert.ok(panel,'Class overview exists');panel.node.props.onJoin();await settle();}
   function delayNextDetail(){const snapshot=structuredClone(detail);let resolve;const promise=new Promise(done=>{resolve=()=>done({room:snapshot});});delayedDetail={promise};return resolve;}
-  render();return{render,settle,click,join,detail,calls,delayNextDetail,startPolling:()=>effects[effects.length-1](),media:()=>component(Media),history:()=>component(History),text:()=>text(tree)};
+  render();return{render,settle,click,join,detail,calls,delayNextDetail,startPolling:()=>effects[effects.length-4](),media:()=>component(Media),history:()=>component(History),text:()=>text(tree)};
 }
 
 test('opening a class shows its meetings without connecting media, and leaving keeps the class selected',async()=>{
@@ -72,7 +72,7 @@ test('a student can join classes but sees no class-creation controls',async()=>{
   assert.doesNotMatch(h.text(),/Tạo lớp/);
 });
 test('a closed-room poll delayed across Start cannot replace the newly joined meeting',async()=>{
-  const previous={document:global.document,window:global.window};global.document={hidden:false};global.window={setInterval(){return 1;},clearInterval(){}};
+  const previous={document:global.document,window:global.window};global.document={hidden:false};global.window={setInterval(){return 1;},clearInterval(){},addEventListener(){},removeEventListener(){},location:{hash:""},history:{replaceState(){}}};
   let cleanup;
   try{
     const h=harness({open:false});await h.click('Mở lớp');const resolve=h.delayNextDetail();cleanup=h.startPolling();await h.click('Bắt đầu buổi học');assert.ok(h.media());const id=h.media().node.props.meetingId;

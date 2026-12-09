@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { api, User, Room } from './api';
+import { api, ApiError, User, Room } from './api';
+import { AuthForm, AuthValues, FieldErrors } from './AuthForm';
+import { currentRoute, navigate } from './router';
+import { ToastHost } from './Toast';
 import { Classes } from './Classes';
 import { AdminDashboard } from './AdminDashboard';
 import { ConfirmHost } from './ConfirmDialog';
@@ -13,6 +16,7 @@ function App() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [message, setMessage] = useState('');
   const [success, setSuccess] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
 
@@ -51,6 +55,14 @@ function App() {
     return () => window.removeEventListener('pbl4-session-expired', expire);
   }, []);
 
+  // Keep the hash consistent with the role: admins live at #/admin, everyone else under #/classes.
+  useEffect(() => {
+    if (!user) return;
+    const route = currentRoute();
+    if (user.role === 'ADMIN') navigate({ name: 'admin' }, true);
+    else if (route.name === 'admin') navigate({ name: 'classes' }, true);
+  }, [user]);
+
   const register = mode === 'register';
 
   function switchMode(next: 'login' | 'register') {
@@ -58,31 +70,29 @@ function App() {
       setMode(next);
       setMessage('');
       setSuccess(false);
+      setFieldErrors({});
     }
   }
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    if (register && data.get('password') !== data.get('confirmPassword')) {
+  async function submit(values: AuthValues) {
+    if (register && values.password !== values.confirmPassword) {
       setSuccess(false);
-      setMessage('Mật khẩu nhập lại chưa khớp.');
+      setFieldErrors({ confirmPassword: 'Mật khẩu nhập lại chưa khớp.' });
       return;
     }
     setBusy(true);
     setMessage('');
     setSuccess(false);
+    setFieldErrors({});
     try {
-      const credentials = { username: data.get('username'), password: data.get('password') };
+      const credentials = { username: values.username, password: values.password };
       const response = await api(
         register ? '/auth/register' : '/auth/login',
         'POST',
-        register ? { ...credentials, displayName: data.get('displayName') } : credentials
+        register ? { ...credentials, displayName: values.displayName } : credentials
       );
       if (register) {
         setMode('login');
-        form.reset();
         setMessage('Tạo tài khoản thành công. Bạn có thể đăng nhập ngay.');
         setSuccess(true);
       } else if (response.user && response.token) {
@@ -92,7 +102,15 @@ function App() {
         setToken(response.token);
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Không thể kết nối máy chủ.');
+      const fields = error instanceof ApiError ? error.fields : {};
+      const known = ['username', 'displayName', 'password'].filter(name => fields[name]);
+      if (known.length) {
+        setFieldErrors(Object.fromEntries(known.map(name => [name, fields[name]])));
+        const rest = Object.entries(fields).filter(([name]) => !known.includes(name));
+        setMessage(rest.map(([, text]) => text).join(' '));
+      } else {
+        setMessage(error instanceof Error ? error.message : 'Không thể kết nối máy chủ.');
+      }
     } finally {
       setBusy(false);
     }
@@ -232,76 +250,15 @@ function App() {
                     : 'Sử dụng tài khoản của bạn để tiếp tục.'}
                 </p>
               </div>
-              <form onSubmit={submit}>
-                <fieldset disabled={busy}>
-                  {register && (
-                    <label>
-                      Họ và tên
-                      <input
-                        name="displayName"
-                        autoComplete="name"
-                        required
-                        minLength={2}
-                        maxLength={80}
-                        placeholder="Nguyễn Văn An"
-                      />
-                    </label>
-                  )}
-                  <label>
-                    Tên tài khoản
-                    <input
-                      name="username"
-                      autoComplete="username"
-                      required
-                      minLength={3}
-                      maxLength={32}
-                      placeholder="vd: nguyenvanan"
-                    />
-                  </label>
-                  <label>
-                    Mật khẩu
-                    <input
-                      name="password"
-                      type="password"
-                      autoComplete={register ? 'new-password' : 'current-password'}
-                      required
-                      placeholder="Nhập mật khẩu"
-                    />
-                  </label>
-                  {register && (
-                    <>
-                      <label>
-                        Nhập lại mật khẩu
-                        <input
-                          name="confirmPassword"
-                          type="password"
-                          autoComplete="new-password"
-                          required
-                          placeholder="Nhập lại mật khẩu"
-                        />
-                      </label>
-                      <p className="password-hint">
-                        Tối thiểu 8 ký tự, gồm chữ hoa A–Z, chữ thường a–z, số và ký tự đặc biệt.
-                        Tối đa 72 byte UTF-8.
-                      </p>
-                      <div className="notice">
-                        <span>
-                          <strong>Quyền tài khoản</strong>
-                          Tài khoản mới bắt đầu với vai trò học viên.
-                          Admin có thể cấp quyền giảng viên sau khi đăng ký.
-                        </span>
-                      </div>
-                    </>
-                  )}
-                  <button className="primary-button" type="submit">
-                    <span>{busy ? 'Đang xử lý…' : register ? 'Tạo tài khoản' : 'Đăng nhập'}</span>
-                    <span className="button-arrow">→</span>
-                  </button>
-                </fieldset>
-              </form>
-              <p className={`form-message ${success ? 'success' : ''}`} role="alert">
-                {message}
-              </p>
+              <AuthForm
+                key={mode}
+                register={register}
+                busy={busy}
+                fieldErrors={fieldErrors}
+                message={message}
+                success={success}
+                onSubmit={values => void submit(values)}
+              />
             </div>
           </section>
         ) : user.role === 'ADMIN' ? (
@@ -335,5 +292,6 @@ createRoot(document.getElementById('root')!).render(
   <>
     <App />
     <ConfirmHost />
+    <ToastHost />
   </>
 );

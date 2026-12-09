@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Detail, JoinRequest, Member } from './api';
+import { useModalDialog } from './useModalDialog';
 
 type Props = {
   room: Detail;
@@ -23,11 +24,7 @@ export function ClassManagement(props: Props) {
   const [query, setQuery] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
 
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
+  useModalDialog(dialog);
 
   const needle = query.toLocaleLowerCase('vi');
   const members = room.members.filter(m => (m.displayName + ' ' + m.username).toLocaleLowerCase('vi').includes(needle));
