@@ -13,6 +13,8 @@ export type Participant = {
   peerId: string;
   sourceId: string;
   username: string;
+  /** Contract C1; absent on older servers, use nameOf(). */
+  displayName?: string;
   owner: boolean;
   micAllowed: boolean;
   screenRequested: boolean;
@@ -45,4 +47,11 @@ export type MediaProps = {
   user: import('../api').User;
   onManage: () => void;
   onExit: () => void;
+};
+
+/** One clear connection state for the status bar. `retryAt` (epoch ms) drives the retry countdown. */
+export type ConnState = {
+  kind: 'connecting' | 'connected' | 'reconnecting' | 'ended' | 'full' | 'lost';
+  message: string;
+  retryAt?: number;
 };

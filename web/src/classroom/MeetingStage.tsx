@@ -2,11 +2,14 @@ import React from 'react';
 import type { RefObject } from 'react';
 import { Icon } from '../Icons';
 import type { Controls, Participant } from './types';
+import { initials, nameOf } from './names';
+import { speakingKey } from './speaking';
 
 type Props = {
   stageRef: RefObject<HTMLElement | null>;
   roomName: string;
   ownerName: string;
+  speaking: string[];
   connected: boolean;
   image: string;
   sharing: boolean;
@@ -29,18 +32,16 @@ type Props = {
   onExit: () => void;
 };
 
-function initials(name: string) {
-  return name.slice(0, 2).toUpperCase();
-}
-
-function ParticipantStrip({ controls }: { controls: Controls | null }) {
+function ParticipantStrip({ controls, speaking }: { controls: Controls | null; speaking: string[] }) {
   return (
     <div className="participant-strip" role="group" aria-label="Người đang kết nối">
       {controls?.participants.map(p => (
-        <div className={`participant-tile ${controls.presenter === p.peerId ? 'presenting' : ''}`} key={p.peerId}>
-          <span className="avatar">{initials(p.username)}</span>
+        <div className={`participant-tile ${controls.presenter === p.peerId ? 'presenting' : ''} ${
+            speaking.includes(speakingKey(p, controls.peerId)) ? 'speaking' : ''
+          }`} key={p.peerId}>
+          <span className="avatar">{initials(nameOf(p))}</span>
           <strong>
-            {p.username}
+            {nameOf(p)}
             {p.peerId === controls.peerId ? ' (bạn)' : ''}
           </strong>
           <small>{p.owner ? 'Chủ lớp' : 'Thành viên'}</small>
@@ -93,7 +94,7 @@ export function MeetingStage(props: Props) {
       <div className="screen-placeholder">
         <StageScreen image={props.image} sharing={sharing} />
       </div>
-      <ParticipantStrip controls={props.controls} />
+      <ParticipantStrip controls={props.controls} speaking={props.speaking} />
       <div className="media-controls">
         <button
           className="ghost-button round-control"

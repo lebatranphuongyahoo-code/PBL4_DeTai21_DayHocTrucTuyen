@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, ChatMessage } from './api';
 import { mergeChat } from './chat';
+import { nameOf } from './classroom/names';
 
 type Props = { roomId: number; meetingId: number; token: string };
 
@@ -64,7 +65,7 @@ export function MeetingChat({ roomId, meetingId, token }: Props) {
       <ol>
         {messages.map(message => (
           <li key={message.id}>
-            <strong>{message.username}</strong> ·{' '}
+            <strong>{nameOf(message)}</strong> ·{' '}
             <time dateTime={new Date(message.sentAt).toISOString()}>
               {new Date(message.sentAt).toLocaleString('vi-VN')}
             </time>

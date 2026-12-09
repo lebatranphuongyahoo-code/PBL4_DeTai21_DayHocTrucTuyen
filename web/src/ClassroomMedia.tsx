@@ -1,11 +1,13 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useConfirm } from './ConfirmDialog';
 import { Icon } from './Icons';
 import { MeetingSidebar } from './classroom/MeetingSidebar';
 import type { SidebarTab } from './classroom/MeetingSidebar';
 import { MeetingStage } from './classroom/MeetingStage';
-import { SCREEN } from './classroom/types';
+import { SCREEN, AUDIO } from './classroom/types';
+import { SELF_KEY, createSpeakingTracker, meterPercent, rmsInt16 } from './classroom/speaking';
+import { unreadCount } from './classroom/tabs';
 import type { Controls, MediaProps } from './classroom/types';
 import { useAudioPlayback } from './classroom/useAudioPlayback';
 import { useMediaSocket, sendCommand } from './classroom/useMediaSocket';
@@ -26,6 +28,7 @@ type SessionInfoProps = {
   listening: boolean;
   connected: boolean;
   status: string;
+  micLevel: number;
   diagnostics: string;
 };
 
@@ -56,6 +59,14 @@ function SessionInfo(props: SessionInfoProps) {
         <i className={props.connected ? 'connected' : ''} />
         {props.status}
       </span>
+      {props.micOn && (
+        <div className="mic-meter" aria-label="Mức âm lượng mic của bạn">
+          <span>Mic của bạn</span>
+          <div className="mic-meter-track">
+            <i style={{ width: `${meterPercent(props.micLevel)}%` }} />
+          </div>
+        </div>
+      )}
       <details className="media-diagnostics">
         <summary>Thông tin kết nối âm thanh</summary>
         <p>{props.diagnostics || 'Thông tin sẽ cập nhật sau vài giây.'}</p>
@@ -77,17 +88,44 @@ export function ClassroomMedia(props: MediaProps) {
   const socket = useRef<WebSocket | null>(null);
   const generation = useRef(0);
   const permissions = useRef<Controls | null>(null);
-  const [status, setStatus] = useState('Đang kết nối phòng học…');
+  const [status, setStatus] = useState('');
   const [controls, setControls] = useState<Controls | null>(null);
   const [diagnostics, setDiagnostics] = useState('');
   const [meetingEnded, setMeetingEnded] = useState(!meetingOpen);
   const [decision, setDecision] = useState('');
+  const tracker = useRef(createSpeakingTracker());
+  const [speaking, setSpeaking] = useState<string[]>([]);
+  const [micLevel, setMicLevel] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const [seenId, setSeenId] = useState(0);
 
   const command = (type: string, extra: Record<string, unknown> = {}) => sendCommand(socket, setStatus, type, extra);
   const chat = useMeetingChat(roomId, token, meetingId, meetingOpen);
   const audio = useAudioPlayback(generation);
-  const mic = useMicrophone({ socket, permissions, owned, listen: audio.listen, setStatus });
+  const mic = useMicrophone({
+    socket, permissions, owned, listen: audio.listen,
+    setStatus,
+    onLevel: rms => tracker.current.update(SELF_KEY, rms, Date.now()),
+  });
   const screen = useScreenShare({ socket, setStatus, command });
+
+  // Poll the client-side tracker; only re-render when the speaking set actually changes.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const t = Date.now();
+      const ids = tracker.current.speakingIds(t);
+      setSpeaking(prev => (prev.join('|') === ids.join('|') ? prev : ids));
+      setMicLevel(tracker.current.level(SELF_KEY, t));
+      setNow(t);
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const lastChatId = chat.chat.length ? chat.chat[chat.chat.length - 1].id : 0;
+  useEffect(() => {
+    if (sidebarTab === 'chat') setSeenId(lastChatId);
+  }, [sidebarTab, lastChatId]);
+  const unread = unreadCount(chat.chat, seenId, user.username);
 
   const ownerPresent = !!controls?.participants.some(p => p.owner);
   const pending = controls?.participants.filter(p => !p.owner && (p.screenRequested || p.micRequested)) ?? [];
@@ -159,7 +197,13 @@ export function ClassroomMedia(props: MediaProps) {
     },
     onBinary(bytes) {
       if (new DataView(bytes).getUint8(0) === SCREEN) screen.showFrame(bytes);
-      else audio.playPacket(bytes);
+      else {
+        if (bytes.byteLength === 653 && new DataView(bytes).getUint8(0) === AUDIO) {
+          const view = new DataView(bytes);
+          tracker.current.update(view.getBigUint64(1).toString(), rmsInt16(view, 13, 320), Date.now());
+        }
+        audio.playPacket(bytes);
+      }
     },
     onClose(event) {
       if (event.code === 4000) {
@@ -178,6 +222,9 @@ export function ClassroomMedia(props: MediaProps) {
   // Keep this call last: its effect owns the connection and must see the handlers above.
   const link = useMediaSocket({ socket, generation, setStatus, roomId, meetingId, meetingOpen, token, handlers });
   const connected = link.connected;
+  const conn = link.conn;
+  const retryIn = conn.retryAt ? Math.max(0, Math.ceil((conn.retryAt - now) / 1000)) : 0;
+  const connText = conn.retryAt ? `${conn.message} sau ${retryIn} giây…` : conn.message;
 
   function sendChat(event: FormEvent) {
     event.preventDefault();
@@ -234,13 +281,15 @@ export function ClassroomMedia(props: MediaProps) {
       <div className="meeting-top">
         <header className="meeting-heading">
           <div className="meeting-status">
-            <span role="status">{status}</span>
-            {!connected && !meetingEnded && (
-              <button className="ghost-button" onClick={link.reconnect}>
-                Kết nối lại
-              </button>
-            )}
+            <span className={`conn-bar conn-${conn.kind}`} role="status">
+              <i />
+              {connText}
+            </span>
+            <button className="ghost-button" disabled={connected || conn.kind === 'connecting'} onClick={link.reconnect}>
+              Kết nối lại
+            </button>
           </div>
+          {status && <p className="status-line" role="status">{status}</p>}
           {owned && meetingOpen && (
             <button
               className="ghost-button danger end-meeting-button"
@@ -287,6 +336,7 @@ export function ClassroomMedia(props: MediaProps) {
         stageRef={stage}
         roomName={roomName}
         ownerName={ownerName}
+        speaking={speaking}
         connected={connected}
         image={screen.image}
         sharing={screen.sharing}
@@ -316,6 +366,8 @@ export function ClassroomMedia(props: MediaProps) {
         user={user}
         controls={controls}
         pendingCount={pending.length}
+        unread={unread}
+        speaking={speaking}
         chat={chat.chat}
         chatMore={chat.chatMore}
         chatBusy={chat.chatBusy}
@@ -334,7 +386,8 @@ export function ClassroomMedia(props: MediaProps) {
         micOn={mic.micOn}
         listening={audio.listening}
         connected={connected}
-        status={status}
+        status={connText}
+        micLevel={micLevel}
         diagnostics={diagnostics}
       />
       <div className="learning-note">

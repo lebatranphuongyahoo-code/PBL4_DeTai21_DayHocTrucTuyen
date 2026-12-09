@@ -1589,3 +1589,30 @@
 .room-entry-dialog .primary-button {
   width: 100%;
 }
+
+/* T5: connection bar, speaking indicator, unread badge, mic meter, mobile controls */
+.meeting-status { flex-wrap: wrap; gap: 8px; align-items: center; }
+.conn-bar { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.conn-bar i { width: 10px; height: 10px; border-radius: 50%; background: #94a3b8; flex: none; }
+.conn-connected i { background: #16a34a; }
+.conn-connecting i, .conn-reconnecting i { background: var(--amber); animation: conn-pulse 1s ease-in-out infinite; }
+.conn-lost i, .conn-full i, .conn-ended i { background: #dc2626; }
+.status-line { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
+@keyframes conn-pulse { 50% { opacity: .35; } }
+.permission-row.speaking { outline: 2px solid #16a34a; outline-offset: -2px; border-radius: 10px; background: rgba(22,163,74,.08); }
+.speaking-badge { color: #15803d; font-weight: 600; }
+.unread-badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 6px; border-radius: 9px; background: #dc2626; color: #fff; font-size: .75rem; line-height: 18px; text-align: center; }
+.new-messages-button { position: sticky; bottom: 6px; align-self: center; margin: 0 auto; padding: 4px 12px; border: 0; border-radius: 14px; background: var(--teal); color: #fff; cursor: pointer; }
+.char-count { font-size: .8rem; color: var(--muted); text-align: right; }
+.char-count.limit { color: #dc2626; font-weight: 600; }
+.mic-meter { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: .9rem; }
+.mic-meter-track { flex: 1; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.mic-meter-track i { display: block; height: 100%; background: #16a34a; transition: width .12s linear; }
+@media (max-width: 480px) {
+  .classroom-media { overflow-x: hidden; }
+  .lecture-panel { min-height: 300px; height: auto; }
+  .media-controls, .participant-strip { flex-wrap: wrap; gap: 6px; max-width: 100%; }
+  .lecture-panel button { min-width: 0; }
+  .meeting-heading { flex-wrap: wrap; gap: 8px; }
+}
+.participant-tile.speaking{outline:2px solid #16a34a;outline-offset:2px}
