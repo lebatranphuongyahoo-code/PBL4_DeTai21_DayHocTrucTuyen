@@ -8,6 +8,8 @@ import { MeetingStage } from './classroom/MeetingStage';
 import { SCREEN, AUDIO } from './classroom/types';
 import { SELF_KEY, createSpeakingTracker, meterPercent, rmsInt16 } from './classroom/speaking';
 import { unreadCount } from './classroom/tabs';
+import { MeetingMiniBar } from './classroom/MeetingMiniBar';
+import { miniBarModel } from './classroom/miniBar';
 import type { Controls, MediaProps } from './classroom/types';
 import { useAudioPlayback } from './classroom/useAudioPlayback';
 import { useMediaSocket, sendCommand } from './classroom/useMediaSocket';
@@ -123,8 +125,8 @@ export function ClassroomMedia(props: MediaProps) {
 
   const lastChatId = chat.chat.length ? chat.chat[chat.chat.length - 1].id : 0;
   useEffect(() => {
-    if (sidebarTab === 'chat') setSeenId(lastChatId);
-  }, [sidebarTab, lastChatId]);
+    if (sidebarTab === 'chat' && !props.minimized) setSeenId(lastChatId);
+  }, [sidebarTab, lastChatId, props.minimized]);
   const unread = unreadCount(chat.chat, seenId, user.username);
 
   const ownerPresent = !!controls?.participants.some(p => p.owner);
@@ -275,8 +277,11 @@ export function ClassroomMedia(props: MediaProps) {
     command('mic-request');
   }
 
+  const bar = miniBarModel({ conn, retryIn, micOn: mic.micOn, canSpeak, sharing: screen.sharing, unread });
+
   return (
-    <div className="classroom-media">
+    <>
+    <div className="classroom-media" hidden={!!props.minimized}>
       <h1 className="visually-hidden">{roomName}</h1>
       <div className="meeting-top">
         <header className="meeting-heading">
@@ -400,5 +405,17 @@ export function ClassroomMedia(props: MediaProps) {
         <span>CLASSROOM · PBL4</span>
       </div>
     </div>
+    {props.minimized && (
+      <MeetingMiniBar
+        roomName={roomName}
+        model={bar}
+        micBusy={mic.micBusy}
+        onToggleMic={toggleMic}
+        onReconnect={link.reconnect}
+        onRestore={props.onRestore}
+        onExit={props.onExit}
+      />
+    )}
+    </>
   );
 }
