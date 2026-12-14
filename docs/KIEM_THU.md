@@ -73,6 +73,7 @@ Mỗi ca ghi giờ, người thao tác, số người, trình duyệt, mạng (W
 - [ ] Student không thấy tạo lớp; API Student trả 403; Teacher gọi API Admin trả 403.
 - [ ] Admin cấp Teacher, tạo lớp, gán owner; khóa/mở khóa và đặt lại mật khẩu hoạt động, phiên bị thu hồi.
 - [ ] Student xin vào, được duyệt, tham gia buổi, làm và nộp bài.
+- [ ] Đang trong buổi học lớp A mở lớp B và nộp bài: buổi học A vẫn kết nối (người khác không thấy rời lớp), thanh buổi học hiện ở đáy, Back chỉ thu nhỏ, vào buổi lớp B phải xác nhận, buổi A kết thúc thì có thông báo và vẫn ở trang lớp B.
 - [ ] Chat theo buổi; lịch sử kết nối giữ qua reload/restart và không bị hiểu nhầm là điểm danh.
 - [ ] Phòng đầy (`room-full`) và `GET /api/admin/media/stats` hoạt động như mô tả trong [GIAO_THUC.md](GIAO_THUC.md).
 - [ ] Desktop và mobile; hai trình duyệt; media trên thiết bị thật.

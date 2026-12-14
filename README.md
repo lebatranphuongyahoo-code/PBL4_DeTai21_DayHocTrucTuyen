@@ -12,7 +12,7 @@ Nhóm 4 · Hệ điều hành & Mạng máy tính · Đại học Bách khoa Đ�
 - **Lớp học:** Teacher tạo lớp và mã mời; học viên nhập mã, chủ lớp duyệt hoặc thêm trực tiếp; bài tập chữ, nộp bài, chấm điểm 0-10.
 - **Buổi học:** bắt đầu/kết thúc buổi, chat theo từng buổi, lịch sử các buổi; tự đóng khi chủ lớp vắng 10 phút.
 - **Media thời gian thực:** âm thanh PCM 16-bit mono 16 kHz và ảnh JPEG màn hình qua WebSocket `/ws/classroom`; chủ lớp duyệt quyền nói/trình bày; giới hạn mặc định 128 kết nối và 40 người mỗi phòng (cấu hình được); số liệu tại `GET /api/admin/media/stats`.
-- **Phòng học:** tên hiển thị, chỉ báo đang nói, huy hiệu tin chưa đọc, thanh trạng thái kết nối, thước đo mic.
+- **Phòng học:** tên hiển thị, chỉ báo đang nói, huy hiệu tin chưa đọc, thanh trạng thái kết nối, thước đo mic; buổi học chạy nền khi mở lớp khác (thanh buổi học ở đáy màn hình để quay lại hoặc rời).
 - **Quản trị:** quản lý lớp (lưu trữ, khôi phục, đổi chủ lớp, chuyển thành viên) và tài khoản (lọc, khóa/mở khóa, đặt mật khẩu tạm, cấp/thu hồi Teacher).
 - **Nền tảng:** JSON lỗi thống nhất, `GET /api/health`, header bảo mật (CSP, Referrer-Policy, Permissions-Policy), SQLite WAL, migration 1-8, định tuyến băm `#/classes`, `#/classes/:id`, `#/classes/:id/meeting`, `#/admin`.
 
@@ -62,3 +62,5 @@ Kết quả kiểm tra hiện tại: backend 59 test, frontend 50 test, đều �
 ## Giới hạn đã biết
 
 Relay chạy trên WebSocket/TCP nên âm thanh và ảnh chịu head-of-line blocking; không phải WebRTC. Số đo tải hiện có đo trên một máy qua loopback. Chưa nghiệm thu hai máy thật/hai mạng, xem [docs/TODO_SAU_NGHIEM_THU.md](docs/TODO_SAU_NGHIEM_THU.md).
+
+Buổi học chạy nền chỉ sống trong tab hiện tại: tải lại trang (F5) khi đang ở lớp khác sẽ đóng kết nối buổi học; vào lại từ trang lớp đó. Mỗi lúc chỉ tham gia được một buổi học.
