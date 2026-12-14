@@ -32,7 +32,7 @@ Cột "Quyền": **Công khai** = không cần token; **Đăng nhập** = mọi 
 |---|---|---|
 | `GET /api/health` | Công khai | `{ok, service, version}` |
 | `POST /api/auth/register` | Công khai | `{username, displayName, password}` -> 201 `{user}`; luôn tạo `STUDENT` |
-| `POST /api/auth/login` | Công khai | `{username, password}` -> `{session:{token,user}}`, đặt cookie `pbl4_restore` (HttpOnly, SameSite=Strict, path `/api/auth`) |
+| `POST /api/auth/login` | Công khai | `{username, password}` -> `{ok, token, user}`, đặt cookie `pbl4_restore` (HttpOnly, SameSite=Strict, path `/api/auth`) |
 | `GET /api/auth/session` | Công khai | Dùng cookie `pbl4_restore` để lấy lại bearer; 401 nếu không có |
 | `POST /api/auth/logout` | Đăng nhập | Thu hồi phiên, xóa cookie |
 | `POST /api/auth/password` | Đăng nhập | `{currentPassword, newPassword}`; ngắt WebSocket của tài khoản |
@@ -51,7 +51,7 @@ Cột "Quyền": **Công khai** = không cần token; **Đăng nhập** = mọi 
 | `POST /api/rooms/{id}/members` | Owner | `{username}` thêm trực tiếp thành viên |
 | `DELETE /api/rooms/{id}/members/{account}` | Owner | Xóa thành viên, ngắt WebSocket của họ |
 | `POST /api/rooms/{id}/leave` | Member | Rời lớp, ngắt WebSocket |
-| `POST /api/rooms/{id}/meeting/start` | Owner | Bắt đầu buổi học |
+| `POST /api/rooms/{id}/meeting/start` | Owner | Bắt đầu buổi học; trả `{ok:true}`, lấy `meetingId` qua `GET /api/rooms/{id}` |
 | `POST /api/rooms/{id}/meeting/end` | Owner | Kết thúc buổi học, đóng mọi WebSocket của phòng |
 | `POST /api/rooms/{id}/archive` | Owner hoặc Admin | Lưu trữ lớp, đóng buổi học |
 | `POST /api/rooms/join-requests` | Đăng nhập | `{code}` xin vào lớp bằng mã mời |
