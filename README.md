@@ -4,6 +4,8 @@ Nhóm 4 · Hệ điều hành & Mạng máy tính · Đại học Bách khoa Đ�
 
 Ứng dụng web dạy học trực tuyến: tài khoản và phân quyền, lớp học có mã mời, buổi học với chat, âm thanh thời gian thực và chia sẻ màn hình qua **server chuyển tiếp (relay) WebSocket**, quản trị hệ thống. Frontend React 19 + TypeScript + Vite; backend Java 21, Spring Boot 3.5 (Tomcat nhúng), SQLite. Phần đa luồng/đồng bộ của relay (khóa theo phòng, hàng đợi gửi theo từng người nhận, một connection SQLite `synchronized`) được mô tả trong [docs/KIEN_TRUC.md](docs/KIEN_TRUC.md).
 
+![Trang đăng nhập](docs/images/qa/login-1440.png)
+
 ## Tính năng
 
 - **Tài khoản:** đăng ký (luôn là học viên), đăng nhập, đổi mật khẩu, giới hạn đăng nhập theo tài khoản và theo IP. `TEACHER` do Admin cấp; `ADMIN` cấp bằng lệnh cục bộ `--grant-admin`.
