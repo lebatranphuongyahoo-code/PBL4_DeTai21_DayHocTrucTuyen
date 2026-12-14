@@ -8,12 +8,14 @@ type Props = {
   token: string;
   inMeeting: boolean;
   showingMeeting: boolean;
+  /** Name of another class whose meeting is running in the background. */
+  otherMeetingName?: string;
   busy: boolean;
   onJoinMeeting: () => void;
   onStartMeeting: () => void;
 };
 
-function MeetingAction({ room, inMeeting, busy, onJoinMeeting, onStartMeeting }: Omit<Props, 'token' | 'showingMeeting'>) {
+function MeetingAction({ room, inMeeting, busy, onJoinMeeting, onStartMeeting }: Omit<Props, 'token' | 'showingMeeting' | 'otherMeetingName'>) {
   if (room.meetingOpen) {
     return (
       <button className="primary-button" disabled={busy} onClick={onJoinMeeting}>
@@ -42,7 +44,9 @@ export function ClassOverview(props: Props) {
             {room.meetingOpen ? 'Buổi học đang diễn ra' : 'Không có buổi học đang diễn ra'}
           </span>
           <p>
-            {inMeeting
+            {props.otherMeetingName
+              ? 'Bạn đang tham gia buổi học lớp “' + props.otherMeetingName + '” (chạy nền).'
+              : inMeeting
               ? 'Bạn đang tham gia buổi học. Xem trang lớp vẫn giữ kết nối.'
               : 'Xem lại các buổi đã học hoặc tham gia buổi đang mở.'}
           </p>
