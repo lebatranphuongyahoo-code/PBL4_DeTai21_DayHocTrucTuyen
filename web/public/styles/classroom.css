@@ -1635,3 +1635,11 @@
   .mini-bar-actions { justify-content: flex-start; }
   .mini-bar-status { font-size: .8rem; gap: 0 8px; }
 }
+
+/* Keep the bar clear of the navigation rail: 98px wide, 76px at <=1050px, a 65px bottom bar at <=760px (shell.css). */
+.meeting-mini-bar { left: 98px; }
+@media (max-width: 1050px) { .meeting-mini-bar { left: 76px; } }
+@media (max-width: 760px) { .meeting-mini-bar { left: 0; bottom: 65px; } }
+/* base.css gives .danger a top margin, which misaligned and stretched the bar buttons. */
+.meeting-mini-bar .mini-bar-actions button,
+.meeting-mini-bar .mini-bar-actions button.danger { margin: 0; align-self: center; }

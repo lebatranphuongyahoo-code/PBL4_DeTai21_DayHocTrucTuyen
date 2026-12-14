@@ -1006,8 +1006,14 @@ h4 {
 .dashboard.has-meeting-bar {
   padding-bottom: 96px;
 }
+/* At <=760px the rail is a 65px bottom bar and the meeting bar sits above it. */
+@media (max-width: 760px) {
+  .dashboard.has-meeting-bar {
+    padding-bottom: 160px;
+  }
+}
 @media (max-width: 480px) {
   .dashboard.has-meeting-bar {
-    padding-bottom: 144px;
+    padding-bottom: 210px;
   }
 }

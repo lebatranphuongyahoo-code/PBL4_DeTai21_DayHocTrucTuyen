@@ -155,3 +155,9 @@ Chưa kiểm thử: H7 (Rời buổi học trên thanh, đăng xuất), H9, H12 
 **Lỗi:** không phát hiện lỗi, không có thay đổi mã.
 
 Ảnh: `docs/images/qa/bg-bar-1440.png`, `bg-bar-390.png`, `bg-confirm.png`.
+
+### Lỗi phát hiện khi xem lại ảnh QA (đã sửa)
+
+- Thanh buổi học trải hết chiều ngang nên che rail điều hướng: trên desktop che nút Đăng xuất; ở màn hình ≤ 760 px che cả thanh điều hướng dưới, nên trên điện thoại không chuyển được lớp. Nút "Rời buổi học" lệch hàng do `margin` của `.danger`.
+- Sửa bằng CSS (commit `fix(web): keep the meeting bar clear of the navigation rail`): thanh bắt đầu sau rail (98 px; 76 px khi ≤ 1050 px) và nằm trên rail dưới khi ≤ 760 px; khoảng đệm cuối trang 160 px khi ≤ 760 px, 210 px khi ≤ 480 px; các nút trên thanh bỏ `margin`.
+- Kiểm tra lại bằng trang mô phỏng dùng CSS thật trên Chromium headless (agent-browser) ở 1440, 900 và 390 px: thanh không chồng lên rail hay nút Đăng xuất, nút cuối trang không bị che, các nút thẳng hàng, không tràn ngang. Chưa chụp lại trên ứng dụng thật; `bg-bar-1440.png` và `bg-bar-390.png` là ảnh trước khi sửa.
