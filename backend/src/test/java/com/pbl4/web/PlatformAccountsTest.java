@@ -283,4 +283,11 @@ class PlatformAccountsTest {
             .andExpect(jsonPath("$.messages[0].displayName").value("Name c2chatmember"));
         assertFalse(meetings.messages(owner, room, Long.MAX_VALUE).isEmpty());
     }
+
+    @Test
+    void splitStylesheetsAreServedWithoutLogin() throws Exception {
+        // styles.css @imports styles/*.css; a 401 here leaves the whole UI unstyled (found in T8 QA).
+        mvc.perform(get("/styles/base.css"))
+            .andExpect(r -> org.assertj.core.api.Assertions.assertThat(r.getResponse().getStatus()).isNotIn(401, 403));
+    }
 }
