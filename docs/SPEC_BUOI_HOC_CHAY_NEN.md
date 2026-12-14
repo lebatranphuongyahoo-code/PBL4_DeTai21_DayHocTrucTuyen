@@ -133,3 +133,25 @@ Không ai sửa `backend/`, `api.ts`, các file CSS khác hay file của agent k
 - Mọi thay đổi backend/CSDL.
 
 Quy ước commit: Conventional Commits bằng tiếng Anh, kết thúc bằng dòng `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Không push. Không commit `.db`, `target/`, `web/dist`, `node_modules`.
+
+## 7. Kết quả QA (2026-12-14)
+
+**Môi trường:** commit `4012244` (nhánh `feature/buoi-hoc-chay-nen`), JAR dựng sẵn, cổng 18090, DB tạm ngoài repo. Trình duyệt Playwright Chromium (`--use-fake-device-for-media-stream`), điều khiển bằng `agent-browser`. Giáo viên là script Node giữ WebSocket trong lớp A và ghi mọi sự kiện presence. Tài khoản `qaadmin`, `qateacher`, `qastud1`; lớp A, lớp B (có một bài tập).
+
+| Tiêu chí | Kết quả | Bằng chứng |
+|---|---|---|
+| H1 | PASS | Rail "Danh sách lớp" → mở lớp B (`#/classes/2`), không thông báo chặn. Log giáo viên không có left/joined của qastud1; `/api/admin/media/stats` `connections` = 2 trước và sau. |
+| H2 / H8 | PASS | Thanh hiện "Lớp A · Đã kết nối · Mic đang tắt · 2 tin chưa đọc" sau 2 tin chat của giáo viên. Bật mic trên thanh → "Mic đang bật" + nút "Tắt mic"; mic giữ nguyên khi chuyển trang. |
+| Nộp bài khi thu nhỏ | PASS | Nộp ở lớp B → "Đã nộp"; thanh vẫn còn, không đổi presence. |
+| H3 | PASS | "Quay lại phòng học" → `#/classes/1/meeting`, không có joined mới; vào lại thấy tab chat, số chưa đọc về 0 (thu nhỏ lần sau không còn badge). |
+| H4 | PASS | Back từ phòng học → `#/classes/2` + thanh hiện; Forward → `#/classes/1/meeting` hiện lại phòng học; presence không đổi. |
+| H5 | PASS | Ở trang lớp B (giáo viên đã bắt đầu buổi B), "Vào buổi học" → hộp "Chuyển buổi học" với đúng câu hỏi; Hủy → thanh vẫn "Lớp A"; đồng ý ("Rời và vào buổi mới") → `#/classes/2/meeting`, log giáo viên thấy `qastud1 left` ở lớp A. Trang lớp B hiện dòng "…(chạy nền)" (H10). |
+| H6 | PASS | Đang thu nhỏ, xem lớp A, giáo viên kết thúc buổi B bằng REST → thanh biến mất, toast "Buổi học lớp “Lớp B” đã kết thúc." (một toast, tự tắt sau vài giây), URL giữ `#/classes/1`. Nhánh 403/404 không kiểm thử. |
+| H11 | PASS | 390 px: `scrollWidth` = `innerWidth` = 390; nút "Nộp câu trả lời" cuối trang nằm trên thanh (đáy nút 553 px, đỉnh thanh 729 px khi cuộn hết); Tab tuần tự tới "Bật mic", "Quay lại phòng học", "Rời buổi học". Chưa kiểm thử riêng việc phần phòng học bị ẩn không nhận focus. |
+| Console | PASS | `agent-browser errors` rỗng toàn luồng. |
+
+Chưa kiểm thử: H7 (Rời buổi học trên thanh, đăng xuất), H9, H12 (F5), nhánh mất quyền của H6, trạng thái "Đang trình bày", âm thanh thực tế.
+
+**Lỗi:** không phát hiện lỗi, không có thay đổi mã.
+
+Ảnh: `docs/images/qa/bg-bar-1440.png`, `bg-bar-390.png`, `bg-confirm.png`.
