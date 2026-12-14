@@ -114,8 +114,10 @@ test('a background session poll that is denied leaves the session with exactly o
   }finally{cleanup?.();Object.assign(global,previous);}
 });
 test('a meeting that ends while minimized toasts once; ending while visible does not',async()=>{
-  const h=harness();await joinedThenOpenOther(h);const props=h.media().node.props;props.onMeetingEnded();props.onMeetingEnded();await h.settle();
+  // Same order as ClassroomMedia on close code 4000: onMeetingEnded, then onCheckMeeting.
+  const h=harness();await joinedThenOpenOther(h);const props=h.media().node.props;props.onMeetingEnded();props.onCheckMeeting();props.onMeetingEnded();await h.settle();
   assert.equal(h.media(),undefined);assert.deepEqual(h.toasts,['Buổi học lớp “QA class” đã kết thúc.']);
+  assert.equal(h.history().node.props.roomId,2,'the check after a background meeting ends must not switch the class being viewed');
   const v=harness();await v.click('Mở lớp');await v.join();v.media().node.props.onMeetingEnded();await v.settle();assert.equal(v.toasts.length,0);
 });
 test('Back from the meeting screen only minimizes; Forward restores it',async()=>{

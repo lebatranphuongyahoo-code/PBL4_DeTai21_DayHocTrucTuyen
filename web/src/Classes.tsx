@@ -194,6 +194,14 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     }
   }
 
+  /** Re-reads the session's class for ClassroomMedia; never switches the class being viewed. */
+  async function checkMeeting(id: number) {
+    const reply = await api('/rooms/' + id, 'GET', undefined, token);
+    if (!reply.room) return;
+    setViewRoom(previous => (previous?.id === id ? reply.room! : previous));
+    syncSession(reply.room);
+  }
+
   async function open(id: number, navigate = false, sync = true) {
     const reply = await api('/rooms/' + id, 'GET', undefined, token);
     if (reply.room?.owned) {
@@ -593,7 +601,7 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
           meetingBusy={busy}
           minimized={!meetingVisible}
           onRestore={showMeeting}
-          onCheckMeeting={() => void action(() => open(session.room.id))}
+          onCheckMeeting={() => void action(() => checkMeeting(session.room.id))}
           onMeetingEnded={() => onMeetingEnded(session.room)}
           onMeetingChange={openMeeting => void action(() => changeMeeting(openMeeting, session.room))}
           onExit={leaveMeeting}
