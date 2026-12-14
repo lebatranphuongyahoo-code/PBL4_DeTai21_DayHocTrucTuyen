@@ -43,7 +43,7 @@ public class SecurityConfig {
                 .referrerPolicy(r -> r.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN))
                 .permissionsPolicyHeader(p -> p.policy("microphone=(self), display-capture=(self)")))
             .authorizeHttpRequests(a -> a
-                .requestMatchers("/", "/index.html", "/styles.css", "/assets/**", "/audio-capture.js", "/favicon.ico",
+                .requestMatchers("/", "/index.html", "/styles.css", "/styles/**", "/assets/**", "/audio-capture.js", "/favicon.ico",
                     "/error", "/api/health", "/api/auth/register", "/api/auth/login", "/api/auth/session",
                     "/ws/classroom").permitAll()
                 .anyRequest().authenticated())
