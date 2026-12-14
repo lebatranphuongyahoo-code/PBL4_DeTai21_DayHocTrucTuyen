@@ -43,3 +43,15 @@ dist/
 .ua/
 docs/qa-agent-browser/
 
+
+# Cong cu agent/IDE cuc bo
+.kilo/
+.workbuddy-ai/
+.claude/
+
+# Anh minh hoa trong tai lieu (ngoai le cho quy tac *.png, *.jpg o tren)
+!docs/images/
+!docs/images/**/
+!docs/images/**/*.png
+!docs/images/**/*.jpg
+!docs/images/**/*.jpeg
