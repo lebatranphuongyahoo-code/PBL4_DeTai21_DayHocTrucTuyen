@@ -47,6 +47,10 @@ export type MediaProps = {
   user: import('../api').User;
   onManage: () => void;
   onExit: () => void;
+  /** Contract BG1: true while the meeting screen is not visible; the session keeps running and a compact bar is shown. */
+  minimized?: boolean;
+  /** Contract BG1: show the full meeting screen again (from the compact bar). */
+  onRestore?: () => void;
 };
 
 /** One clear connection state for the status bar. `retryAt` (epoch ms) drives the retry countdown. */
