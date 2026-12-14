@@ -6,7 +6,6 @@ type Props = {
   openRoom: Detail | null;
   canCreateClass: boolean;
   busy: boolean;
-  inMeeting: boolean;
   joinStatuses: JoinStatus[];
   statusesLoaded: boolean;
   loadError: string;
@@ -80,7 +79,7 @@ function JoinStatuses({ statuses, loaded }: { statuses: JoinStatus[]; loaded: bo
 
 /** The "Lớp học của tôi" screen: the user's classes plus the create/join side card. */
 export function ClassList(props: Props) {
-  const { rooms, openRoom, canCreateClass, busy, inMeeting, joinStatuses } = props;
+  const { rooms, openRoom, canCreateClass, busy, joinStatuses } = props;
   return (
     <div className="dashboard-grid">
       <div>
@@ -108,27 +107,25 @@ export function ClassList(props: Props) {
           )}
         </div>
       </div>
-      {!inMeeting && (
-        <aside className="auth-card">
-          <h3>{canCreateClass ? 'Tạo hoặc tham gia lớp' : 'Tham gia lớp'}</h3>
-          <p>
-            {canCreateClass
-              ? 'Quyền của bạn được xác định riêng trong mỗi lớp. Người tạo là chủ lớp; người tham gia là thành viên.'
-              : 'Nhập mã do chủ lớp gửi để yêu cầu tham gia lớp học.'}
-          </p>
-          <div className="toolbar">
-            {canCreateClass && (
-              <button className="primary-button" onClick={props.onCreate}>
-                Tạo lớp mới
-              </button>
-            )}
-            <button className="ghost-button" onClick={props.onJoin}>
-              Nhập mã lớp
+      <aside className="auth-card">
+        <h3>{canCreateClass ? 'Tạo hoặc tham gia lớp' : 'Tham gia lớp'}</h3>
+        <p>
+          {canCreateClass
+            ? 'Quyền của bạn được xác định riêng trong mỗi lớp. Người tạo là chủ lớp; người tham gia là thành viên.'
+            : 'Nhập mã do chủ lớp gửi để yêu cầu tham gia lớp học.'}
+        </p>
+        <div className="toolbar">
+          {canCreateClass && (
+            <button className="primary-button" onClick={props.onCreate}>
+              Tạo lớp mới
             </button>
-          </div>
-          <JoinStatuses statuses={joinStatuses} loaded={props.statusesLoaded} />
-        </aside>
-      )}
+          )}
+          <button className="ghost-button" onClick={props.onJoin}>
+            Nhập mã lớp
+          </button>
+        </div>
+        <JoinStatuses statuses={joinStatuses} loaded={props.statusesLoaded} />
+      </aside>
     </div>
   );
 }

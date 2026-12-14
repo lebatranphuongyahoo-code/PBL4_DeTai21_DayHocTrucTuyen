@@ -8,6 +8,8 @@ test('class list navigation keeps the active meeting mounted', () => {
 
   assert.match(source, /showingClasses/);
   assert.match(source, /hidden=\{showingClasses\}/);
+  assert.match(source, /minimized=\{!meetingVisible\}/);
+  assert.doesNotMatch(source, /Rời buổi học hiện tại bằng nút/);
   assert.doesNotMatch(source, /Quay về danh sách lớp sẽ rời buổi học hiện tại/);
   assert.match(source, /onClick=\{showClassList\}/);
 });

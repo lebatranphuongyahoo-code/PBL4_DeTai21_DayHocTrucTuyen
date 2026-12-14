@@ -20,6 +20,7 @@ type Props = {
   logoutError: string;
 };
 type EntryMode = 'create' | 'join';
+type Session = { room: Detail; meetingId: number };
 
 export function Classes({ user, token, initial, onLogout, logoutBusy, logoutError }: Props) {
   const confirm = useConfirm();
@@ -33,11 +34,16 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
   const mutation = useRef(false);
   const revision = useRef(0);
   const [managementOpen, setManagementOpen] = useState(false);
-  const [room, setRoom] = useState<Detail | null>(null);
+  // viewRoom = the class being viewed; session = the class whose meeting runs (possibly in the background).
+  const [viewRoom, setViewRoom] = useState<Detail | null>(null);
   const [showingClasses, setShowingClasses] = useState(true);
-  const [joinedMeeting, setJoinedMeeting] = useState<number | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  // Always-current copy of `session` for async code and the hashchange listener.
+  const sessionRef = useRef<Session | null>(null);
   const [showingMeeting, setShowingMeeting] = useState(false);
-  const inMeeting = !!room && joinedMeeting !== null && room.meetingOpen && room.meetingId === joinedMeeting;
+  const inMeeting = !!session && session.room.meetingOpen && session.room.meetingId === session.meetingId;
+  const meetingVisible = inMeeting && showingMeeting && !showingClasses;
+  const minimized = inMeeting && !meetingVisible;
   const [requests, setRequests] = useState<JoinRequest[]>([]);
   const [joinStatuses, setJoinStatuses] = useState<JoinStatus[]>([]);
   const [message, setMessage] = useState('');
@@ -77,15 +83,32 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
             setListError('');
           }
         }
-        if (room) {
-          const reply = await api('/rooms/' + room.id, 'GET', undefined, token);
-          if (valid()) setRoom(previous => (previous?.id === reply.room?.id ? reply.room! : previous));
+        if (viewRoom) {
+          const reply = await api('/rooms/' + viewRoom.id, 'GET', undefined, token);
+          if (valid()) {
+            setViewRoom(previous => (previous?.id === reply.room?.id ? reply.room! : previous));
+            if (reply.room) syncSession(reply.room);
+          }
         }
-        if (room?.owned && managementOpen) {
-          const reply = await api('/rooms/' + room.id + '/requests', 'GET', undefined, token);
+        const background = sessionRef.current;
+        if (background && background.room.id !== viewRoom?.id) {
+          try {
+            const reply = await api('/rooms/' + background.room.id, 'GET', undefined, token);
+            if (valid() && reply.room) syncSession(reply.room);
+          } catch (error) {
+            if (!isDenied(error)) throw error;
+            if (valid()) endSession('denied');
+          }
+        }
+        if (viewRoom?.owned && managementOpen) {
+          const reply = await api('/rooms/' + viewRoom.id + '/requests', 'GET', undefined, token);
           if (valid()) setRequests(reply.requests ?? []);
         }
       } catch (error) {
+        if (isDenied(error) && viewRoom && sessionRef.current?.room.id === viewRoom.id) {
+          if (valid()) endSession('denied');
+          return;
+        }
         const text = error instanceof Error ? error.message : 'Không cập nhật được lớp. Hãy thử Làm mới.';
         if (valid()) {
           if (showingClasses) setListError(text);
@@ -101,7 +124,7 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
       active = false;
       window.clearInterval(timer);
     };
-  }, [token, room?.id, managementOpen, showingClasses]);
+  }, [token, viewRoom?.id, session?.room.id, managementOpen, showingClasses]);
 
   /** Runs one user action at a time; polling pauses meanwhile and stale polls are discarded. */
   async function action(work: () => Promise<unknown>) {
@@ -136,11 +159,42 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     });
   }
 
-  async function open(id: number, navigate = false) {
-    if (inMeeting && room.id !== id) {
-      setMessage('Rời buổi học hiện tại bằng nút điện thoại đỏ trước khi vào lớp khác.');
-      return;
+  function isDenied(error: unknown) {
+    return error instanceof ApiError && (error.status === 403 || error.status === 404);
+  }
+
+  /** Ends the running session. Only `ended`/`denied` toast, and `ended` only when the meeting screen is not showing. */
+  function endSession(reason?: 'ended' | 'denied') {
+    const current = sessionRef.current;
+    if (!current) return;
+    const visible = latest.current.meetingVisible;
+    sessionRef.current = null;
+    ++revision.current;
+    setSession(null);
+    setShowingMeeting(false);
+    if (visible) setManagementOpen(false);
+    if (reason === 'denied') showToast('Bạn không còn quyền vào lớp “' + current.room.name + '”; đã rời buổi học.');
+    else if (reason === 'ended' && !visible) showToast('Buổi học lớp “' + current.room.name + '” đã kết thúc.');
+  }
+
+  function startSession(next: Detail) {
+    const value = { room: next, meetingId: next.meetingId! };
+    sessionRef.current = value;
+    setSession(value);
+  }
+
+  /** Applies a fresh snapshot of the session's class: refreshes it, or ends the session if its meeting is over. */
+  function syncSession(next: Detail) {
+    const current = sessionRef.current;
+    if (!current || current.room.id !== next.id) return;
+    if (!next.meetingOpen || next.meetingId !== current.meetingId) endSession('ended');
+    else {
+      sessionRef.current = { ...current, room: next };
+      setSession(sessionRef.current);
     }
+  }
+
+  async function open(id: number, navigate = false, sync = true) {
     const reply = await api('/rooms/' + id, 'GET', undefined, token);
     if (reply.room?.owned) {
       const pending = await api('/rooms/' + id + '/requests', 'GET', undefined, token);
@@ -148,8 +202,8 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     } else {
       setRequests([]);
     }
-    if (room?.id !== id) setJoinedMeeting(null);
-    setRoom(reply.room!);
+    setViewRoom(reply.room!);
+    if (sync) syncSession(reply.room!);
     if (navigate) {
       setShowingClasses(false);
       setShowingMeeting(false);
@@ -171,34 +225,58 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
   }
 
   function showMeeting() {
+    const current = sessionRef.current;
+    if (current) setViewRoom(current.room);
     setManagementOpen(false);
     setShowingClasses(false);
     setShowingMeeting(true);
   }
 
   function leaveMeeting() {
-    ++revision.current;
-    setJoinedMeeting(null);
-    setShowingMeeting(false);
-    setManagementOpen(false);
+    endSession();
   }
 
-  async function joinMeeting() {
-    if (!room) return;
-    const next = await open(room.id);
+  /** H5: only one session at a time; asks before leaving a running session of another class. */
+  async function confirmSwitch(target: Detail) {
+    const current = sessionRef.current;
+    if (!current || current.room.id === target.id) return true;
+    return confirm({
+      title: 'Chuyển buổi học',
+      message:
+        'Bạn đang tham gia buổi học lớp “' +
+        current.room.name +
+        '”. Rời buổi đó để vào buổi học lớp “' +
+        target.name +
+        '”?',
+      confirmLabel: 'Rời và vào buổi mới',
+    });
+  }
+
+  async function requestJoin(target: Detail) {
+    if (await confirmSwitch(target)) await action(() => joinMeeting(target));
+  }
+
+  async function requestStart(target: Detail) {
+    if (await confirmSwitch(target)) await action(() => changeMeeting(true, target));
+  }
+
+  async function joinMeeting(target: Detail) {
+    const next = await open(target.id, false, false);
     if (!next?.meetingOpen || next.meetingId === null) {
       setMessage('Buổi học đã kết thúc hoặc chưa mở. Chờ chủ lớp bắt đầu.');
       return;
     }
-    setJoinedMeeting(next.meetingId);
+    const current = sessionRef.current;
+    if (current && (current.room.id !== next.id || current.meetingId !== next.meetingId)) endSession();
+    startSession(next);
     showMeeting();
   }
 
-  async function changeMeeting(openMeeting: boolean) {
-    if (!room) return;
-    await api('/rooms/' + room.id + '/meeting/' + (openMeeting ? 'start' : 'end'), 'POST', undefined, token);
-    const next = await open(room.id);
-    setJoinedMeeting(openMeeting && next?.meetingOpen ? next.meetingId : null);
+  async function changeMeeting(openMeeting: boolean, target: Detail) {
+    await api('/rooms/' + target.id + '/meeting/' + (openMeeting ? 'start' : 'end'), 'POST', undefined, token);
+    const next = await open(target.id, false, false);
+    if (sessionRef.current && (!openMeeting || sessionRef.current.room.id !== target.id || next?.meetingOpen)) endSession();
+    if (openMeeting && next?.meetingOpen && next.meetingId !== null) startSession(next);
     setShowingMeeting(openMeeting);
     setShowingClasses(false);
     setManagementOpen(false);
@@ -245,7 +323,8 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     await action(async () => {
       await api('/rooms/' + current.id + '/archive', 'POST', undefined, token);
       setManagementOpen(false);
-      setRoom(null);
+      if (sessionRef.current?.room.id === current.id) endSession();
+      setViewRoom(null);
       await refresh();
       showToast('Đã lưu trữ lớp.');
     });
@@ -262,7 +341,8 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     await action(async () => {
       await api('/rooms/' + current.id + '/leave', 'POST', undefined, token);
       setManagementOpen(false);
-      setRoom(null);
+      if (sessionRef.current?.room.id === current.id) endSession();
+      setViewRoom(null);
       await refresh();
       showToast('Đã rút khỏi lớp.');
     });
@@ -289,27 +369,28 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
   }
 
   function onMeetingEnded(current: Detail) {
-    leaveMeeting();
-    setRoom(previous => (previous?.id === current.id ? { ...previous, meetingOpen: false } : previous));
+    endSession('ended');
+    setViewRoom(previous => (previous?.id === current.id ? { ...previous, meetingOpen: false } : previous));
   }
 
-  const route: Route =
-    !room || showingClasses
-      ? { name: 'classes' }
-      : inMeeting && showingMeeting
-        ? { name: 'meeting', id: room.id }
-        : { name: 'class', id: room.id };
+  const route: Route = meetingVisible
+    ? { name: 'meeting', id: session.room.id }
+    : viewRoom && !showingClasses
+      ? { name: 'class', id: viewRoom.id }
+      : { name: 'classes' };
   const routeHash = formatHash(route);
   // Always-current view of the state for the hashchange listener (registered once).
-  const latest = useRef({ room, inMeeting, showingMeeting, routeHash, routeReady });
-  latest.current = { room, inMeeting, showingMeeting, routeHash, routeReady };
+  const latest = useRef({ viewRoom, inMeeting, meetingVisible, routeHash, routeReady });
+  latest.current = { viewRoom, inMeeting, meetingVisible, routeHash, routeReady };
 
   async function enterRoute(target: Extract<Route, { id: number }>) {
     try {
       const next = await open(target.id, true);
-      if (target.name === 'meeting') {
+      const other = sessionRef.current && sessionRef.current.room.id !== target.id;
+      if (target.name === 'meeting' && !other) {
         if (next?.meetingOpen && next.meetingId !== null) {
-          setJoinedMeeting(next.meetingId);
+          const current = sessionRef.current;
+          if (!current || current.meetingId !== next.meetingId) startSession(next);
           showMeeting();
         } else {
           setMessage('Buổi học đã kết thúc hoặc chưa mở. Chờ chủ lớp bắt đầu.');
@@ -347,13 +428,13 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
       const now = latest.current;
       const target = currentRoute();
       if (!now.routeReady || formatHash(target) === now.routeHash) return;
-      if (now.inMeeting && now.showingMeeting && target.name !== 'meeting') leaveMeeting();
+      // Back/Forward never ends a session: leaving the meeting screen only minimizes it.
       if (target.name === 'class' || target.name === 'meeting') {
-        if (now.room?.id === target.id && (target.name === 'class' || now.inMeeting)) {
-          if (target.name === 'meeting') showMeeting();
-          else showClassHome();
-        } else void action(() => enterRoute(target));
-      } else if (now.room) {
+        const sessionId = sessionRef.current?.room.id;
+        if (target.name === 'meeting' && now.inMeeting && sessionId === target.id) showMeeting();
+        else if (target.name === 'class' && now.viewRoom?.id === target.id) showClassHome();
+        else void action(() => enterRoute(target));
+      } else if (now.viewRoom) {
         setManagementOpen(false);
         setShowingClasses(true);
       }
@@ -362,10 +443,12 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  const room = viewRoom;
   const showingClassPage = !!room && !showingClasses;
   let dashboardClass = 'dashboard';
-  if (inMeeting && showingMeeting && !showingClasses) dashboardClass = 'dashboard meeting-dashboard';
+  if (meetingVisible) dashboardClass = 'dashboard meeting-dashboard';
   else if (showingClassPage) dashboardClass = 'dashboard class-dashboard';
+  if (minimized) dashboardClass += ' has-meeting-bar';
 
   function renderRailLinks() {
     return (
@@ -380,13 +463,13 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
           <span>Lớp học</span>
         </button>
         {room && (
-          <button className={!showingClasses && !(inMeeting && showingMeeting) ? 'active' : ''} onClick={showClassHome}>
+          <button className={!showingClasses && !meetingVisible ? 'active' : ''} onClick={showClassHome}>
             <Icon name="book" />
             <span>Trang lớp</span>
           </button>
         )}
         {inMeeting && (
-          <button className={!showingClasses && showingMeeting ? 'active' : ''} onClick={showMeeting}>
+          <button className={meetingVisible ? 'active' : ''} onClick={showMeeting}>
             <Icon name="screen" />
             <span>Phòng học</span>
           </button>
@@ -424,35 +507,13 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
         <ClassOverview
           room={current}
           token={token}
-          inMeeting={inMeeting}
-          showingMeeting={showingMeeting}
+          inMeeting={inMeeting && session.room.id === current.id}
+          showingMeeting={meetingVisible}
+          otherMeetingName={inMeeting && session.room.id !== current.id ? session.room.name : undefined}
           busy={busy}
-          onJoinMeeting={() => void action(joinMeeting)}
-          onStartMeeting={() => void action(() => changeMeeting(true))}
+          onJoinMeeting={() => void requestJoin(current)}
+          onStartMeeting={() => void requestStart(current)}
         />
-        {inMeeting && (
-          <div hidden={!showingMeeting}>
-            <ClassroomMedia
-              roomId={current.id}
-              roomName={current.name}
-              ownerName={current.owner}
-              owned={current.owned}
-              token={token}
-              user={user}
-              meetingId={current.meetingId}
-              meetingOpen={current.meetingOpen}
-              meetingBusy={busy}
-              onCheckMeeting={() => void action(() => open(current.id))}
-              onMeetingEnded={() => onMeetingEnded(current)}
-              onMeetingChange={openMeeting => void action(() => changeMeeting(openMeeting))}
-              onExit={leaveMeeting}
-              onManage={() => {
-                setManagementOpen(true);
-                void action(() => open(current.id));
-              }}
-            />
-          </div>
-        )}
         {managementOpen && (
           <ClassManagement
             room={current}
@@ -508,7 +569,6 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
           openRoom={room}
           canCreateClass={canCreateClass}
           busy={busy}
-          inMeeting={inMeeting}
           joinStatuses={joinStatuses}
           statusesLoaded={statusesLoaded}
           loadError={listError}
@@ -519,6 +579,30 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
         />
       )}
       {room && renderRoom(room)}
+      {session && inMeeting && (
+        <ClassroomMedia
+          key={'media-' + session.room.id + '-' + session.meetingId}
+          roomId={session.room.id}
+          roomName={session.room.name}
+          ownerName={session.room.owner}
+          owned={session.room.owned}
+          token={token}
+          user={user}
+          meetingId={session.room.meetingId}
+          meetingOpen={session.room.meetingOpen}
+          meetingBusy={busy}
+          minimized={!meetingVisible}
+          onRestore={showMeeting}
+          onCheckMeeting={() => void action(() => open(session.room.id))}
+          onMeetingEnded={() => onMeetingEnded(session.room)}
+          onMeetingChange={openMeeting => void action(() => changeMeeting(openMeeting, session.room))}
+          onExit={leaveMeeting}
+          onManage={() => {
+            setManagementOpen(true);
+            void action(() => open(session.room.id));
+          }}
+        />
+      )}
       {passwordOpen && (
         <PasswordDialog
           token={token}
