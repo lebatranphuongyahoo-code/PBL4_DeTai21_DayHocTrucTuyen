@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AdminReply, AdminRoom, AdminRoomDetail, AdminUser, AdminUsersReply, api, OkReply, ResetPasswordReply, User } from './api';
+import { AdminReply, AdminRoom, AdminRoomDetail, AdminUser, AdminUsersReply, api, ApiError, OkReply, ResetPasswordReply, User } from './api';
 import { useConfirm } from './ConfirmDialog';
 import { Icon, RailBrand } from './Icons';
 import { PasswordDialog } from './PasswordDialog';
@@ -43,6 +43,8 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
   const [createOpen, setCreateOpen] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomTeacher, setNewRoomTeacher] = useState('');
+  const [restoreRoomId, setRestoreRoomId] = useState<number | null>(null);
+  const [restoreRoomName, setRestoreRoomName] = useState('');
   const [studentId, setStudentId] = useState('');
   const [targetRoomId, setTargetRoomId] = useState('');
   const [filter, setFilter] = useState('');
@@ -131,6 +133,23 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
   }
 
   async function restore(room: AdminRoom) {
+    const normalized = room.name.trim().toLocaleLowerCase('vi');
+    const nameConflict = rooms.some(
+      other =>
+        other.status === 'ACTIVE' &&
+        other.id !== room.id &&
+        other.name.trim().toLocaleLowerCase('vi') === normalized,
+    );
+    if (nameConflict) {
+      setRestoreRoomId(room.id);
+      setRestoreRoomName(room.name);
+      setMessage(
+        'Tên lớp “' +
+          room.name +
+          '” đã được sử dụng bởi một lớp đang hoạt động. Vui lòng đổi tên lớp để khôi phục.',
+      );
+      return;
+    }
     const accepted = await confirm({
       title: 'Khôi phục lớp',
       message: 'Khôi phục lớp “' + room.name + '” để thành viên có thể truy cập lại?',
@@ -138,9 +157,31 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
     });
     if (!accepted) return;
     await action(async () => {
-      await api('/admin/rooms/' + room.id + '/restore', 'POST', undefined, token);
+      try {
+        await api('/admin/rooms/' + room.id + '/restore', 'POST', undefined, token);
+      } catch (error) {
+        if (typeof ApiError === 'function' && error instanceof ApiError && error.status === 409) {
+          setRestoreRoomId(room.id);
+          setRestoreRoomName(room.name);
+        }
+        throw error;
+      }
+      setRestoreRoomId(null);
+      setRestoreRoomName('');
       await refresh();
       showToast('Đã khôi phục lớp.');
+    });
+  }
+
+  async function renameAndRestore(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (restoreRoomId === null || restoreRoomName.trim().length < 2) return;
+    await action(async () => {
+      await api('/admin/rooms/' + restoreRoomId + '/restore', 'POST', { name: restoreRoomName.trim() }, token);
+      setRestoreRoomId(null);
+      setRestoreRoomName('');
+      await refresh();
+      showToast('Đã đổi tên và khôi phục lớp.');
     });
   }
 
@@ -180,11 +221,34 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
   }
 
   async function revokeTeacher(account: AdminUser) {
+    const ownedRooms = rooms.filter(room => room.ownerId === account.id);
+    if (ownedRooms.length > 0) {
+      const ownedList = ownedRooms
+        .map(room => '“' + room.name + '” (' + (room.status === 'ARCHIVED' ? 'đã lưu trữ' : 'đang hoạt động') + ')')
+        .join(', ');
+      const hasArchived = ownedRooms.some(room => room.status === 'ARCHIVED');
+      await confirm({
+        title: 'Không thể thu hồi quyền giảng viên',
+        message:
+          account.displayName +
+          ' hiện đang làm chủ ' +
+          ownedRooms.length +
+          ' lớp: ' +
+          ownedList +
+          '. ' +
+          (hasArchived
+            ? 'Kể cả lớp đã lưu trữ vẫn giữ chủ lớp để có thể khôi phục lại, nên chưa thể thu hồi quyền giảng viên. '
+            : '') +
+          'Vui lòng chuyển quyền sở hữu các lớp này sang giảng viên khác trước.',
+        cancelLabel: 'Đã hiểu',
+        infoOnly: true,
+      });
+      return;
+    }
     const accepted = await confirm({
       title: 'Thu hồi quyền giảng viên',
       message:
-        'Thu hồi quyền giảng viên của ' + account.displayName + '? Tài khoản sẽ trở về quyền học viên. ' +
-        'Nếu đang đứng tên lớp, hãy chuyển quyền sở hữu lớp trước.',
+        'Thu hồi quyền giảng viên của ' + account.displayName + '? Tài khoản sẽ trở về quyền học viên.',
       confirmLabel: 'Thu hồi',
       danger: true,
     });
@@ -327,6 +391,43 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
     );
   }
 
+  function renderRestoreForm(room: AdminRoom) {
+    return (
+      <form className="admin-inline-form admin-restore-form" onSubmit={renameAndRestore}>
+        <label htmlFor={'restore-name-' + room.id}>Tên lớp mới để khôi phục</label>
+        <input
+          id={'restore-name-' + room.id}
+          value={restoreRoomName}
+          onChange={event => setRestoreRoomName(event.target.value)}
+          required
+          minLength={2}
+          maxLength={100}
+          disabled={busy}
+        />
+        <div className="admin-inline-actions">
+          <button className="primary-button" disabled={busy || restoreRoomName.trim().length < 2}>
+            Đổi tên và khôi phục
+          </button>
+          <button
+            type="button"
+            className="ghost-button"
+            disabled={busy}
+            onClick={() => {
+              setRestoreRoomId(null);
+              setRestoreRoomName('');
+              setMessage('');
+            }}
+          >
+            Hủy
+          </button>
+        </div>
+        <p className="admin-inline-hint">
+          Tên lớp cũ đã được sử dụng bởi một lớp đang hoạt động. Vui lòng nhập tên khác để khôi phục.
+        </p>
+      </form>
+    );
+  }
+
   function renderRoomRow(room: AdminRoom) {
     return (
       <article className={'admin-room-row' + (room.status === 'ARCHIVED' ? ' archived' : '')} key={room.id}>
@@ -366,6 +467,7 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
           )}
         </div>
         {ownerRoom === room.id && renderOwnerForm(room)}
+        {restoreRoomId === room.id && room.status === 'ARCHIVED' && renderRestoreForm(room)}
         {selectedRoom === room.id && details && renderMembers(room, details)}
       </article>
     );
@@ -396,12 +498,14 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
   }
 
   function renderUserRow(account: AdminUser) {
+    const ownedCount = account.role === 'TEACHER' ? rooms.filter(room => room.ownerId === account.id).length : 0;
     return (
       <article className="admin-room-row" key={account.id}>
         <div className="admin-room-main">
           <h3>{account.displayName}</h3>
           <p>
             @{account.username} · {roleLabel(account.role)}
+            {ownedCount > 0 && ' · Đang làm chủ ' + ownedCount + ' lớp'}
             {account.status === 'DISABLED' && <span className="status-badge danger"> · Đã khóa</span>}
           </p>
         </div>
@@ -594,8 +698,8 @@ export function AdminDashboard({ user, token, onLogout, logoutBusy, logoutError 
           </div>
         )}
         <p className="admin-note">
-          Khóa, mở khóa, đặt lại mật khẩu, cấp hoặc thu hồi quyền giảng viên. Không thể thu hồi khi tài khoản vẫn đứng tên lớp; hãy chuyển quyền sở hữu lớp
-          trước.
+          Khóa, mở khóa, đặt lại mật khẩu, cấp hoặc thu hồi quyền giảng viên. Không thể thu hồi khi tài khoản vẫn đang
+          làm chủ lớp (kể cả lớp đã lưu trữ); hãy chuyển quyền sở hữu các lớp đó trước.
         </p>
         {renderUserList()}
       </section>

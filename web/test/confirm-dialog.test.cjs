@@ -101,3 +101,12 @@ test('without a mounted host the action is cancelled instead of confirmed', asyn
     console.warn = warn;
   }
 });
+
+test('infoOnly renders only the close button and resolves false', async () => {
+  const h = mount();
+  const answer = h.confirm({ title: 'Thông báo', message: 'Đang làm chủ lớp.', cancelLabel: 'Đã hiểu', infoOnly: true });
+  h.render();
+  assert.equal(h.button('Đồng ý'), undefined);
+  h.button('Đã hiểu').props.onClick();
+  assert.equal(await answer, false);
+});

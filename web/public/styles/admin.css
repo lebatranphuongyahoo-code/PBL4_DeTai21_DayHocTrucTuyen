@@ -412,3 +412,5 @@
 .status-badge.danger { color: #b91c1c; font-weight: 600; }
 .temp-password { display: block; margin: 12px 0; padding: 12px 14px; border-radius: 8px; background: #f1f5f9; font-family: ui-monospace, Consolas, monospace; font-size: 18px; letter-spacing: .04em; word-break: break-all; user-select: all; }
 .admin-room-actions, .admin-room-row > .ghost-button { flex-wrap: wrap; }
+.admin-inline-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.admin-inline-hint { grid-column: 1 / -1; margin: 2px 0 0; font-size: 12px; color: #b45309; }

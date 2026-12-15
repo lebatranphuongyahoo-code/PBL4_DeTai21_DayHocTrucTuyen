@@ -92,9 +92,15 @@ public class AdminService {
     public void demoteTeacherToStudent(Database.Account user, long accountId) throws SQLException {
         requireAdmin(user);
         if (!db.demoteTeacherToStudent(accountId)) {
+            List<String> owned = db.ownedClassroomLabels(accountId);
+            if (!owned.isEmpty()) {
+                throw new AuthService.Failure(409,
+                    "Không thể thu hồi quyền vì giảng viên này đang làm chủ lớp: " + String.join(", ", owned)
+                        + " (kể cả lớp đã lưu trữ vẫn giữ chủ lớp). Vui lòng chuyển quyền sở hữu các lớp này trước.",
+                    Map.of());
+            }
             throw new AuthService.Failure(409,
-                "Chỉ có thể thu hồi quyền của giảng viên đang hoạt động chưa đứng tên lớp. "
-                    + "Hãy chuyển quyền sở hữu các lớp trước.", Map.of());
+                "Chỉ có thể thu hồi quyền của giảng viên đang hoạt động chưa đứng tên lớp.", Map.of());
         }
     }
 
@@ -164,15 +170,28 @@ public class AdminService {
         });
     }
 
-    /** Restores an archived class. The old meeting is not resurrected. */
+    /** Restores an archived class, optionally renaming it if an active class now uses its old name. */
     public void restore(Database.Account user, long id) throws SQLException {
+        restore(user, id, null);
+    }
+
+    public void restore(Database.Account user, long id, String newName) throws SQLException {
+        String renamed = newName == null || newName.isBlank() ? null : ClassroomService.cleanName(newName);
         db.transaction(c -> {
             requireAdmin(user);
             var room = ClassroomAccess.room(c, id);
             if ("ARCHIVED".equals(room.status())) {
-                ClassroomService.requireUniqueActiveName(c, room.name().strip(), id);
-                try (var s = c.prepareStatement("UPDATE classrooms SET status='ACTIVE' WHERE id=?")) {
-                    s.setLong(1, id);
+                String targetName = renamed != null ? renamed : room.name().strip();
+                try {
+                    ClassroomService.requireUniqueActiveName(c, targetName, id);
+                } catch (AuthService.Failure conflict) {
+                    throw new AuthService.Failure(409,
+                        "Tên lớp đã được sử dụng bởi một lớp đang hoạt động. Vui lòng đổi tên lớp để khôi phục.",
+                        Map.of("name", "Tên lớp đã được sử dụng. Vui lòng đổi tên khác để khôi phục."));
+                }
+                try (var s = c.prepareStatement("UPDATE classrooms SET status='ACTIVE', name=? WHERE id=?")) {
+                    s.setString(1, targetName);
+                    s.setLong(2, id);
                     s.executeUpdate();
                 }
             }

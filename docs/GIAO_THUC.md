@@ -72,7 +72,7 @@ Cột "Quyền": **Công khai** = không cần token; **Đăng nhập** = mọi 
 | `POST /api/admin/rooms` | `{name, teacherUsername}` tạo lớp cho một Teacher đang hoạt động (409 nếu trùng tên lớp `ACTIVE`) |
 | `GET /api/admin/rooms/{id}` | Chi tiết lớp và thành viên |
 | `POST /api/admin/rooms/{id}/archive` | Lưu trữ lớp, đóng buổi học |
-| `POST /api/admin/rooms/{id}/restore` | Khôi phục lớp (409 nếu trùng tên lớp `ACTIVE`) |
+| `POST /api/admin/rooms/{id}/restore` | Khôi phục lớp (tùy chọn `{name}` để đổi tên khi khôi phục; 409 nếu trùng tên lớp `ACTIVE`) |
 | `POST /api/admin/rooms/{id}/owner` | `{username}` đổi chủ lớp (phải là Teacher); đóng buổi học đang mở |
 | `POST /api/admin/rooms/{source}/members/{account}/transfer` | `{targetRoomId}` chuyển thành viên sang lớp khác |
 | `GET /api/admin/users?status=` | Danh sách tài khoản; `status` là `ALL` (mặc định), `ACTIVE` hoặc `DISABLED`, khác thì 400 |
@@ -80,7 +80,7 @@ Cột "Quyền": **Công khai** = không cần token; **Đăng nhập** = mọi 
 | `POST /api/admin/users/{account}/enable` | Mở khóa |
 | `POST /api/admin/users/{account}/reset-password` | Đặt mật khẩu tạm ngẫu nhiên, trả `{temporaryPassword}` **một lần duy nhất**, thu hồi mọi phiên |
 | `POST /api/admin/users/{account}/teacher` | Cấp Teacher cho học viên đang hoạt động (409 nếu không hợp lệ) |
-| `DELETE /api/admin/users/{account}/teacher` | Thu hồi Teacher chưa đứng tên lớp nào (409 nếu còn lớp) |
+| `DELETE /api/admin/users/{account}/teacher` | Thu hồi Teacher chưa đứng tên lớp nào (409 kèm danh sách lớp nếu còn làm chủ, kể cả lớp đã lưu trữ) |
 | `GET /api/admin/media/stats` | `{ok, stats:{connections, rooms, audioRelayed, audioDropped, screenRelayed, screenDropped, maxQueueLength, maxConnections, maxPerRoom}}` |
 
 Khóa/mở khóa/đặt lại mật khẩu không áp dụng cho chính mình hoặc tài khoản `ADMIN` khác (409).

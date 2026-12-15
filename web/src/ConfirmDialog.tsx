@@ -6,6 +6,7 @@ export type ConfirmOptions = {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  infoOnly?: boolean;
 };
 
 type Pending = ConfirmOptions & { resolve: (accepted: boolean) => void };
@@ -88,13 +89,15 @@ export function ConfirmHost() {
         <button type="button" className="ghost-button" ref={cancelButton} onClick={() => finish(false)}>
           {request.cancelLabel ?? 'Hủy'}
         </button>
-        <button
-          type="button"
-          className={request.danger ? 'ghost-button danger' : 'primary-button'}
-          onClick={() => finish(true)}
-        >
-          {request.confirmLabel ?? 'Đồng ý'}
-        </button>
+        {!request.infoOnly && (
+          <button
+            type="button"
+            className={request.danger ? 'ghost-button danger' : 'primary-button'}
+            onClick={() => finish(true)}
+          >
+            {request.confirmLabel ?? 'Đồng ý'}
+          </button>
+        )}
       </div>
     </dialog>
   );

@@ -13,13 +13,14 @@ function harness(options={}){
     useEffect(effect){effects.push(effect);},
   };
   const stub=()=>null;
-  const mocks={api:{api:async(url,method='GET',body)=>{calls.push({url,method,body});if(url==='/admin/rooms'&&method==='GET'){if(options.roomsError)throw new Error('Không kết nối được.');return{rooms};}if(url==='/admin/users'&&method==='GET'){if(options.usersError)throw new Error('Không tải được người dùng.');return{users};}if(url==='/admin/users/11/teacher'&&method==='POST'){users.find(account=>account.id===11).role='TEACHER';return{ok:true};}if(url==='/admin/users/11/teacher'&&method==='DELETE'){users.find(account=>account.id===11).role='STUDENT';return{ok:true};}return url==='/admin/rooms/1'?{room:structuredClone(detail)}:{ok:true};}},ConfirmDialog:{useConfirm:()=>async()=>true},Icons:{Icon:stub,RailBrand:stub},PasswordDialog:{PasswordDialog:stub},StyledSelect:{StyledSelect:stub}};
+  const confirms=[];
+  const mocks={api:{api:async(url,method='GET',body)=>{calls.push({url,method,body});if(url==='/admin/rooms'&&method==='GET'){if(options.roomsError)throw new Error('Không kết nối được.');return{rooms};}if(url==='/admin/users'&&method==='GET'){if(options.usersError)throw new Error('Không tải được người dùng.');return{users};}if(url==='/admin/users/11/teacher'&&method==='POST'){users.find(account=>account.id===11).role='TEACHER';return{ok:true};}if(url==='/admin/users/11/teacher'&&method==='DELETE'){users.find(account=>account.id===11).role='STUDENT';return{ok:true};}if(url.endsWith('/restore')&&method==='POST'){const r=rooms.find(room=>room.id===Number(url.match(/\/admin\/rooms\/(\d+)\/restore/)[1]));if(r){r.status='ACTIVE';if(body?.name)r.name=body.name;}return{ok:true};}return url==='/admin/rooms/1'?{room:structuredClone(detail)}:{ok:true};}},ConfirmDialog:{useConfirm:()=>async opts=>{confirms.push(opts);return true;}},Icons:{Icon:stub,RailBrand:stub},PasswordDialog:{PasswordDialog:stub},StyledSelect:{StyledSelect:stub}};
   const compiled=loadSource('AdminDashboard',{react:hooks,mocks});
   function render(){cursor=0;tree=compiled.AdminDashboard({user:{username:'admin',displayName:'Admin',role:'ADMIN'},token:'admin-token',onLogout(){},logoutBusy:false,logoutError:''});return tree;}
   function nodes(node){if(Array.isArray(node))return node.flatMap(nodes);if(!node||typeof node!=='object')return[];return[node,...nodes(node.props?.children)];}
-  function text(node){if(Array.isArray(node))return node.map(text).join('');if(node==null||typeof node==='boolean')return'';return typeof node==='object'?text(node.props?.children):String(node);}
+  function text(node){if(Array.isArray(node))return node.map(text).join('');if(node==null||typeof node==='boolean')return'';return typeof node === 'object'?text(node.props?.children):String(node);}
   async function settle(){await new Promise(setImmediate);await new Promise(setImmediate);render();}
-  render();return{render,nodes,text,calls,effects,settle,tree:()=>tree};
+  render();return{render,nodes,text,calls,confirms,effects,settle,tree:()=>tree};
 }
 
 test('admin dashboard loads all room states and uses admin-only archive/restore routes',async()=>{
@@ -84,4 +85,37 @@ test('room loading and network errors do not render a false zero-room empty stat
   const failed=harness({roomsError:true});failed.effects[0]();await failed.settle();
   assert.match(failed.text(failed.tree()),/Không kết nối được/);
   assert.doesNotMatch(failed.text(failed.tree()),/0 lớp|Chưa có lớp nào/);
+});
+
+test('revoking a teacher who owns classes explains which classes block it, including archived ones',async()=>{
+  const rooms=[
+    {id:1,name:'PBL4',members:2,ownerId:10,ownerUsername:'teacher',ownerDisplayName:'Teacher',status:'ACTIVE'},
+    {id:2,name:'PBL3',members:1,ownerId:10,ownerUsername:'teacher',ownerDisplayName:'Teacher',status:'ARCHIVED'},
+  ];
+  const h=harness({rooms});h.effects[0]();await h.settle();
+  const teacherRow=h.nodes(h.tree()).find(node=>node.type==='article'&&h.text(node).includes('@teacher')&&h.text(node).includes('Giảng viên'));
+  assert.match(h.text(teacherRow),/Đang làm chủ 2 lớp/);
+  const revoke=h.nodes(teacherRow).find(node=>node.type==='button'&&h.text(node.props.children)==='Thu hồi quyền');
+  revoke.props.onClick();await h.settle();
+  assert.equal(h.confirms.at(-1).infoOnly,true);
+  assert.match(h.confirms.at(-1).message,/“PBL4” \(đang hoạt động\).*“PBL3” \(đã lưu trữ\)/);
+  assert.equal(h.calls.some(call=>call.url==='/admin/users/10/teacher'&&call.method==='DELETE'),false);
+});
+
+test('restoring an archived class with a conflicting active name prompts for a new name and restores it',async()=>{
+  const rooms=[
+    {id:1,name:'PBL6',members:2,ownerId:10,ownerUsername:'teacher',ownerDisplayName:'Teacher',status:'ACTIVE'},
+    {id:2,name:'pbl6',members:1,ownerId:10,ownerUsername:'teacher',ownerDisplayName:'Teacher',status:'ARCHIVED'},
+  ];
+  const h=harness({rooms});h.effects[0]();await h.settle();
+  const restoreBtn=h.nodes(h.tree()).find(node=>node.type==='button'&&h.text(node.props.children)==='Khôi phục');
+  restoreBtn.props.onClick();await h.settle();
+  assert.match(h.text(h.tree()),/Tên lớp “pbl6” đã được sử dụng bởi một lớp đang hoạt động\. Vui lòng đổi tên lớp để khôi phục\./);
+  const renameInput=h.nodes(h.tree()).find(node=>node.type==='input'&&node.props.id==='restore-name-2');
+  assert.ok(renameInput);
+  renameInput.props.onChange({target:{value:'PBL6 (khôi phục)'}});h.render();
+  const form=h.nodes(h.tree()).find(node=>node.type==='form'&&String(node.props.className).includes('admin-restore-form'));
+  await form.props.onSubmit({preventDefault(){}});await h.settle();
+  assert.ok(h.calls.some(call=>call.url==='/admin/rooms/2/restore'&&call.method==='POST'&&call.body?.name==='PBL6 (khôi phục)'));
+  assert.match(h.text(h.tree()),/PBL6 \(khôi phục\)/);
 });

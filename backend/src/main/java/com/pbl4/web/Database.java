@@ -136,6 +136,22 @@ public class Database {
         }
     }
 
+    /** Returns display labels of classes owned by {@code accountId}, including archived ones. */
+    public synchronized List<String> ownedClassroomLabels(long accountId) throws SQLException {
+        String sql = "SELECT name,status FROM classrooms WHERE owner_id=? ORDER BY id";
+        try (PreparedStatement s = connection.prepareStatement(sql)) {
+            s.setLong(1, accountId);
+            var labels = new ArrayList<String>();
+            try (ResultSet rs = s.executeQuery()) {
+                while (rs.next()) {
+                    String statusLabel = "ARCHIVED".equals(rs.getString(2)) ? "đã lưu trữ" : "đang hoạt động";
+                    labels.add("“" + rs.getString(1) + "” (" + statusLabel + ")");
+                }
+            }
+            return labels;
+        }
+    }
+
     private Account account(ResultSet rs) throws SQLException {
         return new Account(rs.getLong("id"), rs.getString("username"), rs.getString("display_name"),
             rs.getString("password_hash"), rs.getString("role"));

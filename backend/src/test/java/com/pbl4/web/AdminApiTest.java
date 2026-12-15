@@ -8,6 +8,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -95,7 +96,8 @@ class AdminApiTest {
         mvc.perform(get("/api/admin/rooms/"+assignedRoomId).header("Authorization",adminHeader))
             .andExpect(status().isOk()).andExpect(jsonPath("$.room.ownerUsername").value("teachapi"));
         mvc.perform(delete("/api/admin/users/"+db.findAccount("teachapi").id()+"/teacher").header("Authorization",adminHeader))
-            .andExpect(status().isConflict());
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message",containsString("Admin assigned room")));
         mvc.perform(post("/api/admin/rooms").header("Authorization",adminHeader).contentType("application/json")
                 .content("{\"name\":\"Bad owner room\",\"teacherUsername\":\"studentapi\"}"))
             .andExpect(status().isBadRequest());
@@ -104,10 +106,21 @@ class AdminApiTest {
             .andExpect(status().isConflict());
         mvc.perform(post("/api/admin/rooms/"+assignedRoomId+"/archive").header("Authorization",adminHeader))
             .andExpect(status().isOk());
+        mvc.perform(delete("/api/admin/users/"+db.findAccount("teachapi").id()+"/teacher").header("Authorization",adminHeader))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message",containsString("đã lưu trữ")));
         mvc.perform(post("/api/rooms").header("Authorization",teacherHeader).contentType("application/json")
                 .content("{\"name\":\"Admin assigned room\"}"))
             .andExpect(status().isOk());
         mvc.perform(post("/api/admin/rooms/"+assignedRoomId+"/restore").header("Authorization",adminHeader))
-            .andExpect(status().isConflict());
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message",containsString("đổi tên lớp để khôi phục")));
+        mvc.perform(post("/api/admin/rooms/"+assignedRoomId+"/restore").header("Authorization",adminHeader)
+                .contentType("application/json").content("{\"name\":\"Admin assigned room (renamed)\"}"))
+            .andExpect(status().isOk());
+        mvc.perform(get("/api/admin/rooms/"+assignedRoomId).header("Authorization",adminHeader))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.room.status").value("ACTIVE"))
+            .andExpect(jsonPath("$.room.name").value("Admin assigned room (renamed)"));
     }
 }

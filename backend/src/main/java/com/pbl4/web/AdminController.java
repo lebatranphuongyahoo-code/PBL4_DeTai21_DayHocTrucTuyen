@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminController {
     public record CreateRoom(String name, String teacherUsername) {}
 
+    public record RestoreRoom(String name) {}
+
     public record Owner(String username) {}
 
     public record Move(long targetRoomId) {}
@@ -64,8 +66,9 @@ public class AdminController {
     }
 
     @PostMapping("/rooms/{id}/restore")
-    public Map<String, Object> restore(Authentication a, @PathVariable long id) throws SQLException {
-        admin.restore(user(a), id);
+    public Map<String, Object> restore(Authentication a, @PathVariable long id,
+                                       @RequestBody(required = false) RestoreRoom input) throws SQLException {
+        admin.restore(user(a), id, input == null ? null : input.name());
         return Map.of("ok", true);
     }
 
