@@ -44,7 +44,7 @@ Cột "Quyền": **Công khai** = không cần token; **Đăng nhập** = mọi 
 
 | Phương thức, đường dẫn | Quyền | Mô tả |
 |---|---|---|
-| `POST /api/rooms` | Teacher | `{name}` tạo lớp (owner là người tạo) |
+| `POST /api/rooms` | Teacher | `{name}` tạo lớp (owner là người tạo; 409 nếu trùng tên lớp `ACTIVE`) |
 | `GET /api/rooms/{id}` | Member | Chi tiết lớp, trạng thái buổi học |
 | `GET /api/rooms/{id}/meetings?before=` | Member | Lịch sử các buổi học |
 | `GET /api/rooms/{id}/messages?meeting=&before=` | Member | Tin nhắn của một buổi |
@@ -59,20 +59,20 @@ Cột "Quyền": **Công khai** = không cần token; **Đăng nhập** = mọi 
 | `GET /api/rooms/{id}/requests` | Owner | Yêu cầu tham gia đang chờ |
 | `POST /api/rooms/{id}/requests/{account}` | Owner | `{approve}` duyệt hoặc từ chối |
 | `GET /api/rooms/{id}/activities` | Member | Danh sách bài tập |
-| `POST /api/rooms/{id}/activities` | Owner | `{title, prompt}` tạo bài tập chữ |
-| `POST /api/rooms/{id}/activities/{activity}/submissions` | Member | `{answer}` nộp/nộp lại |
-| `GET /api/rooms/{id}/activities/{activity}/submissions` | Owner | Các bài đã nộp |
-| `POST /api/rooms/{id}/activities/{activity}/submissions/{account}/review` | Owner | `{score, feedback}` chấm 0-10 |
+| `POST /api/rooms/{id}/activities` | Owner | `{title, prompt, dueAt?}` tạo bài tập chữ (tùy chọn hạn nộp `dueAt`) |
+| `POST /api/rooms/{id}/activities/{activity}/submissions` | Member | `{answer}` nộp/nộp lại trước hạn (409 nếu quá hạn; bản cũ lưu vào lịch sử) |
+| `GET /api/rooms/{id}/activities/{activity}/submissions` | Owner | Các bài đã nộp kèm lịch sử nộp và lịch sử chấm |
+| `POST /api/rooms/{id}/activities/{activity}/submissions/{account}/review` | Owner | `{score, feedback}` chấm 0-10 (lưu lịch sử các lần chấm trước nếu sửa) |
 
 ### Quản trị (`/api/admin`, mọi endpoint yêu cầu Admin; sai vai trò trả 403)
 
 | Phương thức, đường dẫn | Mô tả |
 |---|---|
 | `GET /api/admin/rooms` | Mọi lớp |
-| `POST /api/admin/rooms` | `{name, teacherUsername}` tạo lớp cho một Teacher đang hoạt động |
+| `POST /api/admin/rooms` | `{name, teacherUsername}` tạo lớp cho một Teacher đang hoạt động (409 nếu trùng tên lớp `ACTIVE`) |
 | `GET /api/admin/rooms/{id}` | Chi tiết lớp và thành viên |
 | `POST /api/admin/rooms/{id}/archive` | Lưu trữ lớp, đóng buổi học |
-| `POST /api/admin/rooms/{id}/restore` | Khôi phục lớp |
+| `POST /api/admin/rooms/{id}/restore` | Khôi phục lớp (409 nếu trùng tên lớp `ACTIVE`) |
 | `POST /api/admin/rooms/{id}/owner` | `{username}` đổi chủ lớp (phải là Teacher); đóng buổi học đang mở |
 | `POST /api/admin/rooms/{source}/members/{account}/transfer` | `{targetRoomId}` chuyển thành viên sang lớp khác |
 | `GET /api/admin/users?status=` | Danh sách tài khoản; `status` là `ALL` (mặc định), `ACTIVE` hoặc `DISABLED`, khác thì 400 |

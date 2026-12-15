@@ -16,6 +16,8 @@ class ClassroomTest {
             var teacher=TestAccounts.asTeacher(db,"teacher");var other=TestAccounts.asTeacher(db,"other");var student=db.findAccount("student");
             assertThrows(AuthService.Failure.class,()->rooms.create(student,"Lớp của tài khoản STUDENT"));
             var room=rooms.create(teacher,"Toán ứng dụng");
+            var dup=assertThrows(AuthService.Failure.class,()->rooms.create(other,"toán ứng dụng"));
+            assertEquals(409,dup.status);
             assertThrows(AuthService.Failure.class,()->rooms.detail(student,room.id()));
             assertThrows(AuthService.Failure.class,()->rooms.add(other,room.id(),"student"));
             rooms.requestJoin(student,room.inviteCode());rooms.requestJoin(student,room.inviteCode());

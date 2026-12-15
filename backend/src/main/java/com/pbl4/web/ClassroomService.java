@@ -89,8 +89,30 @@ public class ClassroomService {
         return clean;
     }
 
+    static void requireUniqueActiveName(Connection c, String cleanName, Long excludeId) throws SQLException {
+        Locale vi = Locale.forLanguageTag("vi");
+        String target = cleanName.toLowerCase(vi);
+        String sql = excludeId == null
+            ? "SELECT name FROM classrooms WHERE status='ACTIVE'"
+            : "SELECT name FROM classrooms WHERE status='ACTIVE' AND id<>?";
+        try (var s = c.prepareStatement(sql)) {
+            if (excludeId != null) {
+                s.setLong(1, excludeId);
+            }
+            try (var r = s.executeQuery()) {
+                while (r.next()) {
+                    if (r.getString(1).strip().toLowerCase(vi).equals(target)) {
+                        throw new AuthService.Failure(409, "Tên lớp đã tồn tại. Hãy chọn tên khác.",
+                            Map.of("name", "Tên lớp đã tồn tại."));
+                    }
+                }
+            }
+        }
+    }
+
     /** Inserts the class with a random invite code (retrying on the rare collision) and its meeting row. */
     static long insertClassroom(Connection c, long ownerId, String name) throws SQLException {
+        requireUniqueActiveName(c, name, null);
         for (int attempt = 0; attempt < 10; attempt++) {
             byte[] bytes = new byte[6];
             RANDOM.nextBytes(bytes);

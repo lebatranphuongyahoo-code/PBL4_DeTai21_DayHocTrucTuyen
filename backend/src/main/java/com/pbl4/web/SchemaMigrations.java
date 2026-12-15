@@ -8,7 +8,7 @@ import java.sql.Statement;
 import java.util.List;
 
 /**
- * Versioned schema migrations for the SQLite database, applied in order 1..8 at startup.
+ * Versioned schema migrations for the SQLite database, applied in order 1..9 at startup.
  *
  * <p>Each migration is additive and recorded in {@code schema_versions}. Two steps are deliberately
  * re-run on every start because they are idempotent repairs that older releases always performed:
@@ -45,7 +45,8 @@ final class SchemaMigrations {
         Migration.versioned(5, SchemaMigrations::v5OwnerLease),
         Migration.versioned(6, SchemaMigrations::v6ChatSession),
         Migration.versioned(7, SchemaMigrations::v7Activities),
-        Migration.versioned(8, SchemaMigrations::v8Indexes));
+        Migration.versioned(8, SchemaMigrations::v8Indexes),
+        Migration.versioned(9, SchemaMigrations::v9ActivityDeadlinesAndHistory));
 
     private SchemaMigrations() {
     }
@@ -157,6 +158,32 @@ final class SchemaMigrations {
         s.execute("CREATE INDEX IF NOT EXISTS classrooms_owner ON classrooms(owner_id)");
         s.execute("CREATE INDEX IF NOT EXISTS join_requests_account ON join_requests(account_id,status)");
         s.execute("CREATE INDEX IF NOT EXISTS classroom_members_account ON classroom_members(account_id)");
+    }
+
+    private static void v9ActivityDeadlinesAndHistory(Statement s) throws SQLException {
+        s.execute("ALTER TABLE class_activities ADD COLUMN due_at INTEGER");
+        s.execute("CREATE TABLE activity_submission_history("
+            + "id INTEGER PRIMARY KEY, "
+            + "activity_id INTEGER NOT NULL REFERENCES class_activities(id) ON DELETE CASCADE, "
+            + "account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, "
+            + "answer TEXT NOT NULL CHECK(length(answer) BETWEEN 1 AND 5000), "
+            + "submitted_at INTEGER NOT NULL, "
+            + "score INTEGER CHECK(score BETWEEN 0 AND 10), "
+            + "feedback TEXT, "
+            + "reviewed_at INTEGER, "
+            + "archived_at INTEGER NOT NULL)");
+        s.execute("CREATE INDEX activity_submission_history_lookup "
+            + "ON activity_submission_history(activity_id,account_id,id DESC)");
+        s.execute("CREATE TABLE activity_review_history("
+            + "id INTEGER PRIMARY KEY, "
+            + "activity_id INTEGER NOT NULL REFERENCES class_activities(id) ON DELETE CASCADE, "
+            + "account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, "
+            + "submission_submitted_at INTEGER NOT NULL, "
+            + "score INTEGER CHECK(score BETWEEN 0 AND 10), "
+            + "feedback TEXT, "
+            + "reviewed_at INTEGER NOT NULL)");
+        s.execute("CREATE INDEX activity_review_history_lookup "
+            + "ON activity_review_history(activity_id,account_id,id DESC)");
     }
 
     /** Open records from the previous server process have an unknown departure time. */

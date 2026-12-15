@@ -196,10 +196,18 @@ export function Classes({ user, token, initial, onLogout, logoutBusy, logoutErro
 
   /** Re-reads the session's class for ClassroomMedia; never switches the class being viewed. */
   async function checkMeeting(id: number) {
-    const reply = await api('/rooms/' + id, 'GET', undefined, token);
-    if (!reply.room) return;
-    setViewRoom(previous => (previous?.id === id ? reply.room! : previous));
-    syncSession(reply.room);
+    try {
+      const reply = await api('/rooms/' + id, 'GET', undefined, token);
+      if (!reply.room) return;
+      setViewRoom(previous => (previous?.id === id ? reply.room! : previous));
+      syncSession(reply.room);
+    } catch (error) {
+      if (isDenied(error)) {
+        endSession('denied');
+        return;
+      }
+      throw error;
+    }
   }
 
   async function open(id: number, navigate = false, sync = true) {

@@ -112,11 +112,20 @@ class SchemaMigrationTest {
         new Database(legacy).close();
 
         var after = schema(legacy);
-        before.forEach((name, sql) -> assertEquals(sql, after.get(name), "migration 8 must not alter existing object " + name));
-        assertEquals(Set.of("classrooms_owner", "join_requests_account", "classroom_members_account"),
+        before.forEach((name, sql) -> {
+            if ("class_activities".equals(name)) {
+                assertTrue(after.get(name).contains("due_at INTEGER"), "migration 9 adds due_at to class_activities");
+                return;
+            }
+            assertEquals(sql, after.get(name), "migrations 8-9 must not alter existing object " + name);
+        });
+        assertEquals(Set.of(
+                "classrooms_owner", "join_requests_account", "classroom_members_account",
+                "activity_submission_history", "activity_submission_history_lookup",
+                "activity_review_history", "activity_review_history_lookup"),
             after.keySet().stream().filter(n -> !before.containsKey(n)).collect(java.util.stream.Collectors.toSet()),
-            "migration 8 only adds the three indexes");
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8"),
+            "migrations 8-9 only add the expected indexes and history tables");
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9"),
             column(legacy, "SELECT version FROM schema_versions ORDER BY version"));
         assertEquals(List.of("Học viên"), column(legacy, "SELECT display_name FROM accounts WHERE id=2"));
         assertEquals(List.of("Lớp cũ"), column(legacy, "SELECT name FROM classrooms"));

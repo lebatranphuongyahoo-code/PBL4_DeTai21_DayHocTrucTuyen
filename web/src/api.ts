@@ -31,6 +31,22 @@ export type MeetingHistory = {
 };
 export type ChatMessage = { id: number; username: string; displayName?: string | null; text: string; sentAt: number; meetingId: number | null };
 export type MeetingHistoryReply = { ok: boolean; meetings?: MeetingHistory[]; hasLegacyChat?: boolean };
+export type SubmissionHistoryEntry = {
+  id: number;
+  answer: string;
+  submittedAt: number;
+  score: number | null;
+  feedback: string | null;
+  reviewedAt: number | null;
+  archivedAt: number;
+};
+export type ReviewHistoryEntry = {
+  id: number;
+  submissionSubmittedAt: number;
+  score: number | null;
+  feedback: string | null;
+  reviewedAt: number;
+};
 export type ActivitySubmission = {
   accountId: number;
   username: string;
@@ -40,12 +56,15 @@ export type ActivitySubmission = {
   score: number | null;
   feedback: string | null;
   reviewedAt: number | null;
+  submissionHistory?: SubmissionHistoryEntry[];
+  reviewHistory?: ReviewHistoryEntry[];
 };
 export type Activity = {
   id: number;
   title: string;
   prompt: string;
   createdAt: number;
+  dueAt?: number | null;
   submissionCount: number;
   submission: ActivitySubmission | null;
 };

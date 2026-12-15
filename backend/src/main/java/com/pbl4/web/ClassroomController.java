@@ -24,7 +24,7 @@ public class ClassroomController {
 
     public record Review(boolean approve) {}
 
-    public record Activity(String title, String prompt) {}
+    public record Activity(String title, String prompt, Long dueAt) {}
 
     public record Answer(String answer) {}
 
@@ -84,7 +84,8 @@ public class ClassroomController {
     @PostMapping("/{id}/activities")
     public Map<String, Object> createActivity(Authentication a, @PathVariable long id, @RequestBody Activity input)
             throws SQLException {
-        return Map.of("ok", true, "activity", activities.createActivity(user(a), id, input.title(), input.prompt()));
+        return Map.of("ok", true, "activity",
+            activities.createActivity(user(a), id, input.title(), input.prompt(), input.dueAt()));
     }
 
     @PostMapping("/{id}/activities/{activity}/submissions")

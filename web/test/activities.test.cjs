@@ -73,3 +73,30 @@ test('busy activities show an accessible loading indicator until the request fin
   assert.equal(h.nodes(h.tree()).some(node=>node.type==='p'&&node.props.role==='status'),false);
   assert.equal(h.tree().props['aria-busy'],false);
 });
+
+test('expired activities lock student input and past histories are rendered',async()=>{
+  const h=harness();
+  h.items.push({
+    id:8,title:'Timed',prompt:'Deadline test',createdAt:1,dueAt:Date.now()-10_000,submissionCount:1,
+    submission:{
+      accountId:2,username:'student',displayName:'Student',answer:'Latest answer',submittedAt:2,score:9,feedback:'Good',reviewedAt:3,
+      submissionHistory:[{id:11,answer:'Old answer',submittedAt:1,score:7,feedback:'Initial',reviewedAt:2,archivedAt:2}],
+      reviewHistory:[{id:21,submissionSubmittedAt:2,score:8,feedback:'First review',reviewedAt:2}],
+    },
+  });
+  h.effects[0]();await h.settle();
+  const textarea=h.nodes(h.tree()).find(node=>node.type==='textarea'&&node.props['aria-label']==='Câu trả lời Timed');
+  assert.equal(textarea.props.disabled,true);
+  assert.match(h.text(h.tree()),/Đã quá hạn nộp bài/);
+  assert.equal(h.nodes(h.tree()).some(node=>node.type==='button'&&h.text(node.props.children)==='Nộp câu trả lời'),false);
+  const submissionNode=h.nodes(h.tree()).find(node=>typeof node.type==='function'&&node.type.name==='Submission');
+  assert.ok(submissionNode);
+  const subTree=submissionNode.type(submissionNode.props);
+  const historyNode=h.nodes(subTree).find(node=>typeof node.type==='function'&&node.type.name==='HistoryDetails');
+  assert.ok(historyNode);
+  const historyTree=historyNode.type(historyNode.props);
+  assert.match(h.text(historyTree),/Lịch sử điểm và phản hồi trước \(1\)/);
+  assert.match(h.text(historyTree),/Lịch sử các lần nộp trước \(1\)/);
+  assert.match(h.text(historyTree),/Old answer/);
+  assert.match(h.text(historyTree),/First review/);
+});

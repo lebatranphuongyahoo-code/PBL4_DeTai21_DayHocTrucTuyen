@@ -61,9 +61,25 @@ class ClassroomActivityTest {
             assertThrows(AuthService.Failure.class,()->activitySvc.reviewActivity(student,id,activity.id(),student.id(),8,"Tự chấm"));
             var reviewed=activitySvc.reviewActivity(teacher,id,activity.id(),student.id(),8,"Lập luận rõ ràng.");
             assertEquals(8,reviewed.score());assertEquals("Lập luận rõ ràng.",reviewed.feedback());
+            assertTrue(reviewed.reviewHistory().isEmpty());
+            var updatedReview=activitySvc.reviewActivity(teacher,id,activity.id(),student.id(),9,"Đã bổ sung dẫn chứng.");
+            assertEquals(9,updatedReview.score());assertEquals(1,updatedReview.reviewHistory().size());
+            assertEquals(8,updatedReview.reviewHistory().getFirst().score());
+            assertEquals("Lập luận rõ ràng.",updatedReview.reviewHistory().getFirst().feedback());
             var resubmitted=activitySvc.submitActivity(student,id,activity.id(),"Câu trả lời đã sửa");
             assertEquals("Câu trả lời đã sửa",resubmitted.answer());assertNull(resubmitted.score());assertNull(resubmitted.feedback());
+            assertEquals(1,resubmitted.submissionHistory().size());
+            assertEquals("Câu trả lời đầu tiên",resubmitted.submissionHistory().getFirst().answer());
+            assertEquals(9,resubmitted.submissionHistory().getFirst().score());
+            assertEquals("Đã bổ sung dẫn chứng.",resubmitted.submissionHistory().getFirst().feedback());
             assertEquals(1,activitySvc.activitySubmissions(teacher,id,activity.id()).size());
+            assertEquals(1,activitySvc.activitySubmissions(teacher,id,activity.id()).getFirst().submissionHistory().size());
+            assertThrows(AuthService.Failure.class,()->activitySvc.createActivity(teacher,id,"Quá hạn","Nội dung",System.currentTimeMillis()-1000));
+            var timed=activitySvc.createActivity(teacher,id,"Có hạn","Nội dung",System.currentTimeMillis()+60_000);
+            assertNotNull(timed.dueAt());
+            db.transaction(c->{try(var s=c.prepareStatement("UPDATE class_activities SET due_at=? WHERE id=?")){s.setLong(1,System.currentTimeMillis()-1000);s.setLong(2,timed.id());s.executeUpdate();}return null;});
+            var deadlineFailure=assertThrows(AuthService.Failure.class,()->activitySvc.submitActivity(student,id,timed.id(),"Nộp trễ"));
+            assertEquals(409,deadlineFailure.status);
             rooms.remove(teacher,id,student.id());
             assertThrows(AuthService.Failure.class,()->activitySvc.submitActivity(student,id,activity.id(),"Không còn quyền"));
         } finally { db.close(); }

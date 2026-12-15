@@ -1,11 +1,77 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, ActivitySubmission, api } from './api';
+import { Activity, ActivitySubmission, ReviewHistoryEntry, SubmissionHistoryEntry, api } from './api';
+
+function formatTime(ms: number) {
+  return new Date(ms).toLocaleString('vi-VN');
+}
+
+function HistoryDetails({
+  submissionHistory,
+  reviewHistory,
+}: {
+  submissionHistory?: SubmissionHistoryEntry[];
+  reviewHistory?: ReviewHistoryEntry[];
+}) {
+  const subs = submissionHistory ?? [];
+  const revs = reviewHistory ?? [];
+  if (!subs.length && !revs.length) return null;
+  return (
+    <div className="activity-histories">
+      {revs.length > 0 && (
+        <details className="activity-history">
+          <summary>Lịch sử điểm và phản hồi trước ({revs.length})</summary>
+          <ul>
+            {revs.map(entry => (
+              <li key={entry.id}>
+                <small>
+                  Chấm lúc {formatTime(entry.reviewedAt)} · Bài nộp lúc {formatTime(entry.submissionSubmittedAt)}
+                </small>
+                <p>
+                  {entry.score != null && <strong>{entry.score}/10</strong>}
+                  {entry.score != null && entry.feedback ? ' · ' : ''}
+                  {entry.feedback ?? ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {subs.length > 0 && (
+        <details className="activity-history">
+          <summary>Lịch sử các lần nộp trước ({subs.length})</summary>
+          <ul>
+            {subs.map(entry => (
+              <li key={entry.id}>
+                <small>Đã nộp lúc {formatTime(entry.submittedAt)}</small>
+                <p className="activity-history-answer">{entry.answer}</p>
+                {(entry.score != null || entry.feedback) && (
+                  <p className="activity-feedback">
+                    {entry.score != null && <strong>{entry.score}/10</strong>}
+                    {entry.score != null && entry.feedback ? ' · ' : ''}
+                    {entry.feedback ?? ''}
+                    {entry.reviewedAt != null ? ` (Chấm lúc ${formatTime(entry.reviewedAt)})` : ''}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
 
 type SubmissionProps = { item: ActivitySubmission; teacher: boolean; onReview: (item: ActivitySubmission) => void };
 
 function Submission({ item, teacher, onReview }: SubmissionProps) {
   const [score, setScore] = useState(item.score == null ? '' : String(item.score));
   const [feedback, setFeedback] = useState(item.feedback ?? '');
+
+  useEffect(() => {
+    setScore(item.score == null ? '' : String(item.score));
+    setFeedback(item.feedback ?? '');
+  }, [item.score, item.feedback, item.submittedAt]);
+
   return (
     <article className="activity-submission">
       <div className="activity-submission-heading">
@@ -48,18 +114,20 @@ function Submission({ item, teacher, onReview }: SubmissionProps) {
       {!teacher && (
         <p className="activity-muted">
           {item.reviewedAt != null || item.score != null
-            ? 'Đã chấm'
+            ? 'Đã chấm' + (item.reviewedAt != null ? ' lúc ' + formatTime(item.reviewedAt) : '')
             : item.submittedAt
-              ? 'Đã nộp lúc ' + new Date(item.submittedAt).toLocaleString('vi-VN')
+              ? 'Đã nộp lúc ' + formatTime(item.submittedAt)
               : ''}
         </p>
       )}
-      {!teacher && item.score != null && (
+      {!teacher && (item.score != null || item.feedback) && (
         <p className="activity-feedback">
-          <strong>{item.score}/10</strong>
-          {item.feedback ? ' · ' + item.feedback : ''}
+          {item.score != null && <strong>{item.score}/10</strong>}
+          {item.score != null && item.feedback ? ' · ' : ''}
+          {item.feedback ?? ''}
         </p>
       )}
+      <HistoryDetails submissionHistory={item.submissionHistory} reviewHistory={item.reviewHistory} />
     </article>
   );
 }
@@ -73,6 +141,7 @@ export function Activities({ roomId, token, teacher }: Props) {
   const [error, setError] = useState('');
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [dueAtInput, setDueAtInput] = useState('');
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [submissions, setSubmissions] = useState<Record<number, ActivitySubmission[]>>({});
   const [onlyUngraded, setOnlyUngraded] = useState(false);
@@ -105,12 +174,18 @@ export function Activities({ roomId, token, teacher }: Props) {
 
   async function create(event: React.FormEvent) {
     event.preventDefault();
+    const dueAt = dueAtInput ? new Date(dueAtInput).getTime() : null;
+    if (dueAt !== null && (!Number.isFinite(dueAt) || dueAt <= Date.now())) {
+      setError('Hạn nộp bài tập phải ở thời điểm trong tương lai.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
-      await api(base, 'POST', { title, prompt }, token);
+      await api(base, 'POST', dueAt !== null ? { title, prompt, dueAt } : { title, prompt }, token);
       setTitle('');
       setPrompt('');
+      setDueAtInput('');
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Không tạo được bài tập.');
@@ -119,6 +194,10 @@ export function Activities({ roomId, token, teacher }: Props) {
   }
 
   async function submit(item: Activity) {
+    if (item.dueAt != null && Date.now() > item.dueAt) {
+      setError('Bài tập đã quá hạn nộp.');
+      return;
+    }
     const answer = (answers[item.id] ?? '').trim();
     if (!answer) return;
     setBusy(true);
@@ -164,11 +243,17 @@ export function Activities({ roomId, token, teacher }: Props) {
   }
 
   function renderItem(item: Activity) {
+    const expired = item.dueAt != null && Date.now() > item.dueAt;
     return (
       <article className="activity-card" key={item.id}>
         <div>
           <h3>{item.title}</h3>
           <p>{item.prompt}</p>
+          {item.dueAt != null && (
+            <p className={'activity-deadline' + (expired ? ' expired' : '')}>
+              Hạn nộp: {formatTime(item.dueAt)} {expired ? '· Đã quá hạn' : ''}
+            </p>
+          )}
         </div>
         {teacher ? (
           <div className="activity-submissions">
@@ -186,13 +271,23 @@ export function Activities({ roomId, token, teacher }: Props) {
             <textarea
               aria-label={'Câu trả lời ' + item.title}
               maxLength={5000}
+              disabled={busy || expired}
               value={answers[item.id] ?? item.submission?.answer ?? ''}
               onChange={event => setAnswers(current => ({ ...current, [item.id]: event.target.value }))}
               placeholder="Viết câu trả lời của bạn…"
             />
-            <button className="ghost-button" disabled={busy} onClick={() => void submit(item)}>
-              Nộp câu trả lời
-            </button>
+            {expired ? (
+              <p className="activity-muted">Đã quá hạn nộp bài; câu trả lời đã được khóa.</p>
+            ) : (
+              <>
+                <button className="ghost-button" disabled={busy} onClick={() => void submit(item)}>
+                  Nộp câu trả lời
+                </button>
+                {item.submission && (
+                  <p className="activity-muted">Nộp lại trước hạn sẽ lưu bài cũ và điểm cũ vào lịch sử.</p>
+                )}
+              </>
+            )}
             {item.submission && <Submission item={item.submission} teacher={false} onReview={() => {}} />}
           </div>
         )}
@@ -238,6 +333,14 @@ export function Activities({ roomId, token, teacher }: Props) {
           <label>
             Nội dung bài tập
             <textarea required maxLength={2000} value={prompt} onChange={event => setPrompt(event.target.value)} />
+          </label>
+          <label>
+            Hạn nộp (tùy chọn)
+            <input
+              type="datetime-local"
+              value={dueAtInput}
+              onChange={event => setDueAtInput(event.target.value)}
+            />
           </label>
           <button className="primary-button" type="submit" disabled={busy}>
             Đăng bài tập

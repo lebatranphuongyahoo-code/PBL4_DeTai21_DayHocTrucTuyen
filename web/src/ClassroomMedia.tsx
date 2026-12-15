@@ -212,6 +212,8 @@ export function ClassroomMedia(props: MediaProps) {
         setMeetingEnded(true);
         props.onMeetingEnded();
         props.onCheckMeeting();
+      } else if (event.code === 1008) {
+        props.onCheckMeeting();
       }
       setControls(null);
       permissions.current = null;

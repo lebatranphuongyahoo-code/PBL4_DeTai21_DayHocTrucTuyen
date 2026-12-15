@@ -1643,3 +1643,14 @@
 /* base.css gives .danger a top margin, which misaligned and stretched the bar buttons. */
 .meeting-mini-bar .mini-bar-actions button,
 .meeting-mini-bar .mini-bar-actions button.danger { margin: 0; align-self: center; }
+
+/* Activity deadlines and submission/review history */
+.activity-deadline { margin-top: 6px !important; font-size: 12.5px; color: #1d4ed8 !important; font-weight: 600; }
+.activity-deadline.expired { color: #b91c1c !important; }
+.activity-histories { display: grid; gap: 6px; margin-top: 8px; }
+.activity-history { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: #fff; font-size: 12.5px; }
+.activity-history summary { cursor: pointer; font-weight: 600; color: #334155; }
+.activity-history ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.activity-history li { padding-top: 8px; border-top: 1px solid var(--line); }
+.activity-history small { display: block; color: var(--muted); font-size: 11.5px; margin-bottom: 3px; }
+.activity-history-answer { white-space: pre-wrap; color: var(--ink) !important; }

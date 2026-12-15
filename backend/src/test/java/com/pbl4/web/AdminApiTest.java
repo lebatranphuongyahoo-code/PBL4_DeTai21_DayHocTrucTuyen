@@ -99,5 +99,15 @@ class AdminApiTest {
         mvc.perform(post("/api/admin/rooms").header("Authorization",adminHeader).contentType("application/json")
                 .content("{\"name\":\"Bad owner room\",\"teacherUsername\":\"studentapi\"}"))
             .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/admin/rooms").header("Authorization",adminHeader).contentType("application/json")
+                .content("{\"name\":\"admin assigned room\",\"teacherUsername\":\"teachapi\"}"))
+            .andExpect(status().isConflict());
+        mvc.perform(post("/api/admin/rooms/"+assignedRoomId+"/archive").header("Authorization",adminHeader))
+            .andExpect(status().isOk());
+        mvc.perform(post("/api/rooms").header("Authorization",teacherHeader).contentType("application/json")
+                .content("{\"name\":\"Admin assigned room\"}"))
+            .andExpect(status().isOk());
+        mvc.perform(post("/api/admin/rooms/"+assignedRoomId+"/restore").header("Authorization",adminHeader))
+            .andExpect(status().isConflict());
     }
 }

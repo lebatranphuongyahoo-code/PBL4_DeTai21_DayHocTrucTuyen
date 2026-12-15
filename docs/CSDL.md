@@ -41,11 +41,13 @@ erDiagram
 | `meeting_connections` | `session_id`, `account_id`, `joined_at`, `left_at`, `interrupted` (lịch sử vào/ra kỹ thuật, không phải điểm danh) |
 | `meeting_microphone_blocks` | khóa chính `(session_id, username)` |
 | `class_messages` | `classroom_id`, `account_id`, `body` (1-500 ký tự), `sent_at`, `session_id` |
-| `class_activities` | `classroom_id`, `title` (2-120), `prompt` (1-2000), `created_at` |
+| `class_activities` | `classroom_id`, `title` (2-120), `prompt` (1-2000), `created_at`, `due_at` (tùy chọn) |
 | `activity_submissions` | `activity_id`, `account_id`, `answer` (1-5000), `submitted_at`, `score` (0-10), `feedback`, `reviewed_at`; duy nhất `(activity_id, account_id)` |
+| `activity_submission_history` | `activity_id`, `account_id`, `answer`, `submitted_at`, `score`, `feedback`, `reviewed_at`, `archived_at` (lịch sử các lần nộp trước) |
+| `activity_review_history` | `activity_id`, `account_id`, `submission_submitted_at`, `score`, `feedback`, `reviewed_at` (lịch sử các lần chấm điểm/phản hồi trước) |
 | `schema_versions` | `version`, `applied_at` |
 
-## Migration 1-8
+## Migration 1-9
 
 Migration chỉ **thêm** (additive), ghi vào `schema_versions`; khai báo trong `SchemaMigrations.java`, riêng v1 đọc `backend/src/main/resources/db/V001__foundation.sql`. Không xóa hay đổi tên cột cũ.
 
@@ -59,5 +61,6 @@ Migration chỉ **thêm** (additive), ghi vào `schema_versions`; khai báo tron
 | 6 | Cột `class_messages.session_id` (chat theo buổi học) |
 | 7 | `class_activities`, `activity_submissions` |
 | 8 | Chỉ mục: `classrooms_owner`, `join_requests_account`, `classroom_members_account` |
+| 9 | Cột `class_activities.due_at`; bảng `activity_submission_history` và `activity_review_history` |
 
 Cột `accounts.status` (khóa/mở khóa tài khoản của Admin) đã có trong migration 1, nên đợt quản lý tài khoản không đổi lược đồ ngoài chỉ mục của migration 8.

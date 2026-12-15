@@ -49,6 +49,7 @@ function App() {
       setUser(null);
       setToken('');
       setRooms([]);
+      navigate({ name: 'classes' }, true);
       setMessage('Phiên đã hết hạn hoặc bị thu hồi. Hãy đăng nhập lại.');
     };
     window.addEventListener('pbl4-session-expired', expire);
@@ -97,6 +98,7 @@ function App() {
         setSuccess(true);
       } else if (response.user && response.token) {
         const list = await api('/rooms', 'GET', undefined, response.token);
+        navigate(response.user.role === 'ADMIN' ? { name: 'admin' } : { name: 'classes' }, true);
         setRooms(list.rooms ?? []);
         setUser(response.user);
         setToken(response.token);
@@ -120,6 +122,7 @@ function App() {
     setBusy(true);
     try {
       await api('/auth/logout', 'POST', undefined, token);
+      navigate({ name: 'classes' }, true);
       setUser(null);
       setToken('');
       setRooms([]);

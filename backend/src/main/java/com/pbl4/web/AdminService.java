@@ -170,6 +170,7 @@ public class AdminService {
             requireAdmin(user);
             var room = ClassroomAccess.room(c, id);
             if ("ARCHIVED".equals(room.status())) {
+                ClassroomService.requireUniqueActiveName(c, room.name().strip(), id);
                 try (var s = c.prepareStatement("UPDATE classrooms SET status='ACTIVE' WHERE id=?")) {
                     s.setLong(1, id);
                     s.executeUpdate();
